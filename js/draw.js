@@ -104,9 +104,8 @@ function scheduleRedraw() {
 }
 
 // ---- ストローク入力（reader からページ正規化座標で呼ばれる）----
-export function beginStroke(nx, ny) {
+export function beginStroke(nx, ny, t = drawState.tool) {
   if (!cur) return false;
-  const t = drawState.tool;
   if (t === 'eraser') {
     live = { erasing: true };
     eraseAt(nx, ny);

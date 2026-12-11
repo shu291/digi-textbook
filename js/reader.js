@@ -12,6 +12,7 @@ import {
 import { uid } from './util.js';
 import { makePdf, canShareFiles } from './export.js';
 import { downloadBlob } from './util.js';
+import { initCalc, loadCalc, closeCalc } from './calc.js';
 
 const CANVAS_LONG = 2400; // 書き込みレイヤーの内部解像度（長辺）
 
@@ -77,6 +78,7 @@ export function initReader() {
 
   bindGestures();
   bindUi();
+  initCalc({ penDetected });
   draw.setOnChange(updateDrawHud);
 
   new ResizeObserver(() => { if (R.open) relayout(); }).observe(el.stage);
@@ -110,6 +112,7 @@ export async function openBook(bookId, pageNo) {
   hideSearchBar();
 
   await loadMissNotes();
+  await loadCalc(bookId);
   setPageLock(false, true);
   relayout();
   await gotoPage(R.pageNo, { instant: true });
@@ -123,6 +126,7 @@ export function closeReader() {
   if (el.reader.hidden) return Promise.resolve();
   // 見た目は押した瞬間に本棚へ切り替える（保存・後始末は裏で続ける）
   hideJudgeBar();
+  closeCalc();
   R.missMode = false;
   el.missBtn?.classList.remove('active');
   document.body.classList.remove('reading');
@@ -346,6 +350,18 @@ function toPageNorm(e) {
 }
 
 // ============================================================ ジェスチャ
+// Apple Pencil を初めて検出したら「指=スクロール」に自動切替
+function penDetected() {
+  if (drawState.penSeen) return;
+  drawState.penSeen = true;
+  if (drawState.fingerDraw) {
+    drawState.fingerDraw = false;
+    Prefs.set('fingerDraw', false);
+    toast('Apple Pencilを検出：指はスクロール専用にしました（⋯メニューで変更できます）');
+  }
+  Prefs.set('penSeen', true);
+}
+
 function bindGestures() {
   const pointers = new Map();
   let gesture = null;   // {type: 'draw'|'press'|'pinch', ...}
@@ -360,16 +376,7 @@ function bindGestures() {
     try { stage.setPointerCapture(e.pointerId); } catch { /* 合成イベント等では失敗しても続行 */ }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
-    // Apple Pencil を初めて検出したら「指=スクロール」に自動切替
-    if (e.pointerType === 'pen' && !drawState.penSeen) {
-      drawState.penSeen = true;
-      if (drawState.fingerDraw) {
-        drawState.fingerDraw = false;
-        Prefs.set('fingerDraw', false);
-        toast('Apple Pencilを検出：指はスクロール専用にしました（⋯メニューで変更できます）');
-      }
-      Prefs.set('penSeen', true);
-    }
+    if (e.pointerType === 'pen') penDetected();
 
     if (pointers.size === 1) {
       // ✗ミス登録モード: ドラッグで範囲を囲む

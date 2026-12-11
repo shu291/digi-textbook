@@ -1,0 +1,295 @@
+// 計算スペース: 教科書の横（縦向きでは下）に出る、手書きの計算用紙
+// 本ごとに1枚。ページをめくっても消えない。指でずらせるので紙はいくらでも広い。
+import { Prefs } from './db.js';
+import { drawState } from './draw.js';
+import { $, $$, clamp, debounce } from './util.js';
+
+const COLORS = ['#20242b', '#2a6bd6', '#d03b3b'];
+const PEN_W = 2.2;      // 線の太さ(px)
+const ERASE_R = 12;     // 消しゴムの当たり判定(px)
+const KEY = bookId => `calc:${bookId}`;
+
+const C = {
+  bookId: null,
+  list: [],             // [{color, pts:[[x,y]...]}] 座標は紙の上の px
+  undo: [],
+  ox: 0, oy: 0,         // 紙をずらした量
+  color: COLORS[0],
+  eraser: false,
+  size: 0.42,           // 画面に占める割合
+};
+
+let el = {};
+let ctx = null;
+let onPen = null;
+
+export function isCalcOpen() { return !el.pane.hidden; }
+
+export function initCalc({ penDetected }) {
+  onPen = penDetected;
+  el = {
+    reader: $('#reader'), pane: $('#calcPane'), paper: $('#calcPaper'), cv: $('#calcCanvas'),
+    handle: $('#calcHandle'), undo: $('#calcUndo'), eraser: $('#calcEraser'),
+    clear: $('#calcClear'), close: $('#calcClose'), btn: $('#calcBtn'), dockBtn: $('#dockCalc'),
+  };
+  ctx = el.cv.getContext('2d');
+
+  el.btn.onclick = el.dockBtn.onclick = () => (isCalcOpen() ? closeCalc() : openCalc());
+  el.close.onclick = closeCalc;
+  $$('#calcPane [data-calc-color]').forEach(b => {
+    b.onclick = () => { C.color = b.dataset.calcColor; C.eraser = false; syncButtons(); };
+  });
+  el.eraser.onclick = () => { C.eraser = !C.eraser; syncButtons(); };
+  el.undo.onclick = undo;
+  el.clear.onclick = clearAll;
+
+  bindPaper();
+  bindHandle();
+  new ResizeObserver(() => { if (isCalcOpen()) fitCanvas(); }).observe(el.paper);
+  window.addEventListener('resize', () => { if (isCalcOpen()) applyLayout(); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
+  Prefs.get('calcSize', C.size).then(v => { C.size = v; });
+}
+
+// 本を開くたびに、その本の計算用紙を読み込む
+export async function loadCalc(bookId) {
+  C.bookId = bookId;
+  C.list = [];
+  C.undo = [];
+  C.ox = C.oy = 0;
+  const saved = await Prefs.get(KEY(bookId));
+  if (C.bookId !== bookId || !saved) return;
+  C.list = saved.list.concat(C.list);
+  C.ox = saved.ox || 0;
+  C.oy = saved.oy || 0;
+  if (isCalcOpen()) redraw();
+  syncButtons();
+}
+
+export function openCalc() {
+  el.pane.hidden = false;
+  applyLayout();
+  fitCanvas();
+  syncButtons();
+}
+
+export function closeCalc() {
+  if (el.pane.hidden) return;
+  el.pane.hidden = true;
+  el.reader.classList.remove('calc-side', 'calc-under');
+  el.btn.classList.remove('active');
+  save();
+}
+
+// 横長の画面は右に、縦長の画面は下に出す
+function applyLayout() {
+  const side = el.reader.clientWidth > el.reader.clientHeight;
+  el.reader.classList.toggle('calc-side', side);
+  el.reader.classList.toggle('calc-under', !side);
+  el.reader.style.setProperty('--calc', `${Math.round(C.size * 100)}%`);
+}
+
+function fitCanvas() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = el.paper.clientWidth, h = el.paper.clientHeight;
+  el.cv.width = Math.round(w * dpr);
+  el.cv.height = Math.round(h * dpr);
+  redraw();
+}
+
+function syncButtons() {
+  el.btn.classList.toggle('active', isCalcOpen());
+  $$('#calcPane [data-calc-color]').forEach(b =>
+    b.classList.toggle('active', !C.eraser && b.dataset.calcColor === C.color));
+  el.eraser.classList.toggle('active', C.eraser);
+  el.undo.disabled = !C.undo.length;
+  el.clear.disabled = !C.list.length;
+}
+
+// ---- 描画 ----
+function setBrush() {
+  const dpr = window.devicePixelRatio || 1;
+  ctx.setTransform(dpr, 0, 0, dpr, -C.ox * dpr, -C.oy * dpr);
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.lineWidth = PEN_W;
+}
+
+function strokeLine(s) {
+  const p = s.pts;
+  ctx.strokeStyle = s.color;
+  ctx.beginPath();
+  ctx.moveTo(p[0][0], p[0][1]);
+  if (p.length === 1) ctx.lineTo(p[0][0] + 0.1, p[0][1]);
+  for (let i = 1; i < p.length - 1; i++) {
+    ctx.quadraticCurveTo(p[i][0], p[i][1], (p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2);
+  }
+  if (p.length > 1) ctx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+  ctx.stroke();
+}
+
+function redraw() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, el.cv.width, el.cv.height);
+  setBrush();
+  for (const s of C.list) strokeLine(s);
+  el.paper.style.backgroundPosition = `${-C.ox}px ${-C.oy}px`;
+}
+
+// ---- 編集 ----
+function eraseAt(x, y) {
+  for (let i = C.list.length - 1; i >= 0; i--) {
+    const p = C.list[i].pts;
+    const hit = p.some((a, j) => segDist(x, y, a, p[j + 1] || a) <= ERASE_R);
+    if (!hit) continue;
+    C.undo.push({ type: 'del', stroke: C.list[i], index: i });
+    C.list.splice(i, 1);
+    redraw();
+    return;
+  }
+}
+
+function segDist(x, y, a, b) {
+  const vx = b[0] - a[0], vy = b[1] - a[1];
+  const len2 = vx * vx + vy * vy;
+  const t = len2 ? clamp(((x - a[0]) * vx + (y - a[1]) * vy) / len2, 0, 1) : 0;
+  return Math.hypot(a[0] + vx * t - x, a[1] + vy * t - y);
+}
+
+function undo() {
+  const op = C.undo.pop();
+  if (!op) return;
+  if (op.type === 'add') C.list = C.list.filter(s => s !== op.stroke);
+  else if (op.type === 'del') C.list.splice(Math.min(op.index, C.list.length), 0, op.stroke);
+  else { C.list = op.list; C.ox = op.ox; C.oy = op.oy; }
+  redraw();
+  syncButtons();
+  saveSoon();
+}
+
+// まちがえて押しても「もどす」で戻せる
+function clearAll() {
+  if (!C.list.length) return;
+  C.undo.push({ type: 'clear', list: C.list, ox: C.ox, oy: C.oy });
+  C.list = [];
+  C.ox = C.oy = 0;
+  redraw();
+  syncButtons();
+  saveSoon();
+}
+
+function save() {
+  if (!C.bookId) return;
+  Prefs.set(KEY(C.bookId), { list: C.list, ox: C.ox, oy: C.oy }).catch(e => console.error(e));
+}
+const saveSoon = debounce(save, 400);
+
+// ---- 手の動き ----
+function bindPaper() {
+  const cv = el.cv;
+  const fingers = new Map();
+  let pen = null; // 描いている指/ペン: { id, stroke }
+
+  // iPad の「スクリブル」や長押しメニューに横取りされないようにする
+  cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
+
+  const at = e => {
+    const r = cv.getBoundingClientRect();
+    return [e.clientX - r.left + C.ox, e.clientY - r.top + C.oy];
+  };
+
+  cv.addEventListener('pointerdown', e => {
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベントでは失敗する */ }
+    if (e.pointerType === 'pen') onPen();
+    const draws = e.pointerType !== 'touch' || drawState.fingerDraw;
+
+    if (draws && !pen && !(e.pointerType === 'touch' && fingers.size)) {
+      if (e.pointerType === 'pen') fingers.clear(); // 先に触れた手のひらは無視する
+      const [x, y] = at(e);
+      pen = { id: e.pointerId, type: e.pointerType, stroke: null };
+      if (C.eraser) { eraseAt(x, y); return; }
+      pen.stroke = { color: C.color, pts: [[x, y]] };
+      C.list.push(pen.stroke);
+      setBrush();
+      strokeLine(pen.stroke);
+      return;
+    }
+    if (e.pointerType !== 'touch') return;
+    if (pen?.type === 'pen') return; // ペンで書いている間の手のひら
+    if (pen?.type === 'touch') {     // 2本目の指が来たら、描きかけを捨ててずらす操作にする
+      C.list = C.list.filter(s => s !== pen.stroke);
+      fingers.set(pen.id, { x: e.clientX, y: e.clientY });
+      pen = null;
+      redraw();
+    }
+    fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  });
+
+  cv.addEventListener('pointermove', e => {
+    if (pen && e.pointerId === pen.id) {
+      let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
+      if (!evs.length) evs = [e];
+      for (const ev of evs) {
+        const [x, y] = at(ev);
+        if (!pen.stroke) { eraseAt(x, y); continue; }
+        const pts = pen.stroke.pts;
+        const [lx, ly] = pts[pts.length - 1];
+        if (Math.hypot(x - lx, y - ly) < 0.8) continue;
+        pts.push([x, y]);
+        // 書いている間は最後の1区間だけ足す（全部描き直すと線が増えるほど重くなる）
+        setBrush();
+        strokeLine({ color: pen.stroke.color, pts: [[lx, ly], [x, y]] });
+      }
+      return;
+    }
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    const n = fingers.size;
+    C.ox = Math.max(0, C.ox - (e.clientX - f.x) / n);
+    C.oy = Math.max(0, C.oy - (e.clientY - f.y) / n);
+    f.x = e.clientX;
+    f.y = e.clientY;
+    redraw();
+  });
+
+  const end = e => {
+    fingers.delete(e.pointerId);
+    if (pen && e.pointerId === pen.id) {
+      if (pen.stroke) {
+        C.undo.push({ type: 'add', stroke: pen.stroke });
+        redraw();
+      }
+      pen = null;
+    }
+    if (C.undo.length > 200) C.undo.shift();
+    syncButtons();
+    saveSoon();
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+}
+
+// 境目のつまみをドラッグして広さを変える
+function bindHandle() {
+  let id = null;
+  el.handle.addEventListener('pointerdown', e => {
+    id = e.pointerId;
+    try { el.handle.setPointerCapture(id); } catch { /* 合成イベントでは失敗する */ }
+  });
+  el.handle.addEventListener('pointermove', e => {
+    if (e.pointerId !== id) return;
+    const r = el.reader.getBoundingClientRect();
+    const ratio = el.reader.classList.contains('calc-side')
+      ? (r.right - e.clientX) / r.width
+      : (r.bottom - e.clientY) / r.height;
+    C.size = clamp(ratio, 0.25, 0.65);
+    applyLayout();
+  });
+  const end = e => {
+    if (e.pointerId !== id) return;
+    id = null;
+    Prefs.set('calcSize', C.size);
+  };
+  el.handle.addEventListener('pointerup', end);
+  el.handle.addEventListener('pointercancel', end);
+}

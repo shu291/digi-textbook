@@ -7,7 +7,7 @@ import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } fr
 import { searchBook, startOcr, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
 import {
-  CAUSES, INTERVALS, addMissFromBook, judgeMiss, bookMissNotes,
+  CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
   resolvePage, cropRect, deleteMissNote, clearCropCache, daysUntil,
 } from './misslink.js';
 import { uid } from './util.js';
@@ -33,7 +33,6 @@ const R = {
   reorder: null, // 並べ替えモード: { picked: pageNo|null }
   missMode: false,        // ✗ミス登録モード（ドラッグで範囲を囲む）
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
-  judgeTarget: null,      // 判定バーの対象 note
   pageLock: false,        // ページ固定（スワイプ・タップ・キーでめくれない）
 };
 
@@ -55,7 +54,7 @@ export function initReader() {
     subTools: $('#subTools'), sheetHud: $('#sheetHud'),
     panel: $('#sidePanel'), panelBody: $('#panelBody'),
     undoBtn: $('#undoBtn'), redoBtn: $('#redoBtn'), sheetBtn: $('#sheetBtn'),
-    missBtn: $('#missBtn'), judgeBar: $('#judgeBar'),
+    missBtn: $('#missBtn'),
     penTools: $('#penTools'), mainActions: $('#mainActions'),
     penDrawerBtn: $('#penDrawerBtn'), penCloseBtn: $('#penCloseBtn'),
     lockBtn: $('#lockBtn'),
@@ -116,7 +115,7 @@ export async function openBook(bookId, pageNo) {
   setPenDrawer(false);
   setSheet(false);
   setMissMode(false);
-  hideJudgeBar();
+  
   showUi(true);
   closePanel();
   hideSearchBar();
@@ -135,7 +134,6 @@ export async function openBook(bookId, pageNo) {
 export function closeReader() {
   if (el.reader.hidden) return Promise.resolve();
   // 見た目は押した瞬間に本棚へ切り替える（保存・後始末は裏で続ける）
-  hideJudgeBar();
   closeCalc();
   R.missMode = false;
   el.missBtn?.classList.remove('active');
@@ -669,9 +667,6 @@ function bindUi() {
   el.penDrawerBtn.onclick = () => setPenDrawer(true);
   el.penCloseBtn.onclick = () => setPenDrawer(false);
   el.lockBtn.onclick = () => setPageLock(!R.pageLock);
-  $('#jbOk').onclick = () => judgeAndClose(true);
-  $('#jbNg').onclick = () => judgeAndClose(false);
-  $('#jbLater').onclick = hideJudgeBar;
 
   $('#sheetHideAll').onclick = () => { draw.setAllHidden(true); updateSheetHud(); };
   $('#sheetShowAll').onclick = () => { draw.setAllHidden(false); updateSheetHud(); };
@@ -1178,40 +1173,6 @@ async function openMissInfo(n) {
     toast('とり消しました');
     window.dispatchEvent(new CustomEvent('miss-refresh'));
   };
-}
-
-// ミス一覧やミスノートから「この問題を解き直す」で呼ばれる
-export async function openBookForMiss(note) {
-  const pageNo = await resolvePage(note.ref.bookId, note.ref.pageUid);
-  if (!pageNo) {
-    toast('この問題のページが見つかりません（本が削除されたかも）');
-    return;
-  }
-  await openBook(note.ref.bookId, pageNo);
-  R.judgeTarget = note;
-  el.judgeBar.hidden = false;
-  setTimeout(() => {
-    R.slots[1].box.querySelector(`.miss-mark[data-note="${note.id}"]`)?.classList.add('pulse');
-  }, 350);
-}
-
-function hideJudgeBar() {
-  if (el.judgeBar) el.judgeBar.hidden = true;
-  R.judgeTarget = null;
-  R.slots?.[1]?.box.querySelector('.miss-mark.pulse')?.classList.remove('pulse');
-}
-
-async function judgeAndClose(ok) {
-  const n = R.judgeTarget;
-  if (!n) return;
-  await judgeMiss(n, ok);
-  hideJudgeBar();
-  await loadMissNotes();
-  for (const s of R.slots) if (s.pageNo) renderMissMarks(s);
-  toast(ok
-    ? (n.mastered ? 'ぜんぶクリア！この問題は定着ずみ🎉' : `できた！次は ${fmtDue(n.dueAt)} に出るよ`)
-    : 'ドンマイ！あしたまた出すよ');
-  window.dispatchEvent(new CustomEvent('miss-refresh'));
 }
 
 // ============================================================ リーダー内検索

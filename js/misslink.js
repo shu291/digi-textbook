@@ -82,7 +82,11 @@ export async function addMissFromBook(book, pageUid, rect, cause) {
 export async function judgeMiss(note, ok) {
   note.history = note.history || [];
   note.history.push({ at: Date.now(), ok });
-  if (ok) {
+  // 期限より前に「できた」しても段は進めない（間隔をあけて思い出せたときだけ進む）
+  const early = note.dueAt != null && startOfDay(note.dueAt) > today();
+  if (ok && (early || note.mastered)) {
+    // 予定はそのまま
+  } else if (ok) {
     note.step += 1;
     if (note.step >= INTERVALS.length) { note.mastered = true; note.dueAt = null; }
     else note.dueAt = today() + INTERVALS[Math.min(note.step, INTERVALS.length - 1)] * DAY;

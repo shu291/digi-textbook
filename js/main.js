@@ -2,7 +2,8 @@
 import { openDb, Books, Pages, Images, Strokes, Prefs } from './db.js';
 import { importPdf, appendPdf, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
 import { startOcr, cancelOcr, ocrJob, searchAll, ocrStatus } from './ocr.js';
-import { initReader, openBook, openBookForMiss } from './reader.js';
+import { initReader, openBook } from './reader.js';
+import { initReview, openReview } from './review.js';
 import { drawState } from './draw.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, noteCropUrl,
@@ -21,6 +22,7 @@ async function init() {
   drawState.fingerDraw = await Prefs.get('fingerDraw', true);
   drawState.penSeen = await Prefs.get('penSeen', false);
   initReader();
+  initReview();
   bindShelf();
   await renderShelf();
   ocrJob.onUpdate = updateOcrBar;
@@ -42,7 +44,7 @@ async function init() {
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const note = await getMissNote(id);
-      if (note?.ref) openBookForMiss(note);
+      if (note?.ref) openReview([note], { practice: startOfDay(note.dueAt ?? Date.now()) > today() });
     } catch { /* 無効なリンクは無視 */ }
   }
   try { await navigator.storage?.persist?.(); } catch { /* 対応外ブラウザ */ }
@@ -124,21 +126,31 @@ async function renderMissView() {
       </span>
     </button>`;
 
+  const waiting = later.length;
+  const within = d => later.filter(n => daysUntil(n.dueAt) <= d).length;
+  const start = due.length
+    ? `<button class="btn prime rv-start" id="rvStart">きょうの復習をはじめる（${due.length}問）</button>`
+    : waiting ? `<button class="btn rv-start" id="rvStart">先に練習する（${waiting}問・予定は進まない）</button>` : '';
+
   wrap.innerHTML = `
+    ${start}
+    <p class="rv-plan">あした ${within(1)}問 ・ 7日以内 ${within(7)}問 ・ 定着 ${done.length}問<br>
+      <small>忘れかける頃に出題：1→3→7→16→35日後。まちがえると段が戻って、あしたまた出ます</small></p>
     <section class="miss-sec">
       <h2>きょうの復習 <span class="miss-count">${due.length}問</span></h2>
       ${due.length ? due.map(card).join('') : '<p class="miss-empty">きょうの分はぜんぶ終わり！えらい！</p>'}
     </section>
     ${later.length ? `<section class="miss-sec"><h2>これから</h2>${later.map(card).join('')}</section>` : ''}
-    ${done.length ? `<section class="miss-sec"><h2>定着ずみ <span class="miss-count">${done.length}問</span></h2>${done.map(card).join('')}</section>` : ''}
-    <p class="modal-note" style="text-align:center">タップすると教科書のその問題に飛んで、解き直し→判定ができます</p>`;
+    ${done.length ? `<section class="miss-sec"><h2>定着ずみ <span class="miss-count">${done.length}問</span></h2>${done.map(card).join('')}</section>` : ''}`;
 
   $$('.miss-card', wrap).forEach(c => {
     c.onclick = () => {
       const note = all.find(n => n.id === c.dataset.id);
-      if (note) openBookForMiss(note);
+      if (note) openReview([note], { practice: !due.includes(note) });
     };
   });
+  const startBtn = $('#rvStart');
+  if (startBtn) startBtn.onclick = () => openReview(due.length ? due : later, { practice: !due.length });
   updateMissBadge(due.length);
   // サムネは非同期で流し込む（教科書の画像からその場で切り抜き）
   for (const n of all) {
@@ -815,7 +827,7 @@ async function openSettings() {
         <input type="file" id="stImportFile" accept="application/json,.json" hidden>
       </div>
     </div>
-    <p class="modal-note">じぶん教科書 v1.14 ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
+    <p class="modal-note">じぶん教科書 v1.15 ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
     <div class="modal-btns"><button class="btn prime" data-x>閉じる</button></div>`);
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('#stPersist')?.addEventListener('click', async () => {

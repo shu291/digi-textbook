@@ -2,6 +2,7 @@
 // 座標は全て「ページに対する割合 (0..1)」で保存する。画像の解像度が変わってもズレない。
 import { Strokes } from './db.js';
 import { uid, debounce } from './util.js';
+import { scribbleHits } from './gesture.js';
 
 export const PEN_COLORS = ['#20242b', '#d03b3b', '#2a6bd6'];
 export const MARKER_COLORS = ['#f2cf3a', '#7ec3f0', '#f0a0c5'];
@@ -134,7 +135,8 @@ export function moveStroke(nx, ny) {
   scheduleRedraw();
 }
 
-export function endStroke(cancel = false) {
+// screenW = 画面に表示されているページの幅(px)。ぐしゃぐしゃ塗りの判定に使う
+export function endStroke(cancel = false, screenW = 0) {
   if (!live || !cur) { live = null; return; }
   if (live.erasing) { live = null; saveSoon(); changed(); return; }
   const s = live.stroke;
@@ -144,12 +146,34 @@ export function endStroke(cancel = false) {
     scheduleRedraw();
     return;
   }
-  pushUndo({ type: 'add', stroke: s });
+  if (!(s.tool === 'pen' && screenW && scrub(s, screenW))) pushUndo({ type: 'add', stroke: s });
   scheduleRedraw();
   saveSoon();
 }
 
 export const isMidStroke = () => !!live;
+
+// ペンでぐしゃぐしゃ塗ったら、下のペンの線を消す（塗った線も残さない）
+function scrub(s, screenW) {
+  const k = screenW * (cur.h / cur.w);
+  const px = x => x.pts.map(([a, b]) => [a * screenW, b * k]);
+  const before = cur.list.filter(x => x !== s);
+  const pens = before.filter(x => x.tool === 'pen');
+  const hits = scribbleHits(px(s), pens.map(px)).map(i => pens[i]);
+  if (!hits.length) return false;
+  const items = before.map((stroke, index) => ({ stroke, index })).filter(i => hits.includes(i.stroke));
+  cur.list = before.filter(x => !hits.includes(x));
+  pushUndo({ type: 'scrub', items });
+  return true;
+}
+
+// ---- トントン切り替え用: タップで付いた点や消えた線を、なかったことにする ----
+export const undoMark = () => cur?.undo[cur.undo.length - 1] ?? null;
+export function rollback(mark) {
+  if (!cur) return;
+  while (cur.undo.length && cur.undo[cur.undo.length - 1] !== mark) revert(cur.undo.pop());
+  scheduleRedraw(); saveSoon(); changed();
+}
 
 // ---- 消しゴム（ストローク単位）----
 function distToStroke(s, nx, ny, aspect) {
@@ -212,17 +236,27 @@ export const canRedo = () => !!cur && cur.redo.length > 0;
 export function undo() {
   if (!canUndo()) return;
   const op = cur.undo.pop();
-  if (op.type === 'add') cur.list = cur.list.filter(s => s !== op.stroke);
-  else cur.list.splice(Math.min(op.index, cur.list.length), 0, op.stroke);
+  revert(op);
   cur.redo.push(op);
   scheduleRedraw(); saveSoon(); changed();
+}
+
+function revert(op) {
+  if (op.type === 'add') cur.list = cur.list.filter(s => s !== op.stroke);
+  else {
+    const items = op.type === 'scrub' ? op.items : [op]; // items は番号の小さい順
+    for (const { stroke, index } of items) cur.list.splice(Math.min(index, cur.list.length), 0, stroke);
+  }
 }
 
 export function redo() {
   if (!canRedo()) return;
   const op = cur.redo.pop();
   if (op.type === 'add') cur.list.push(op.stroke);
-  else cur.list = cur.list.filter(s => s !== op.stroke);
+  else {
+    const gone = op.type === 'scrub' ? op.items.map(i => i.stroke) : [op.stroke];
+    cur.list = cur.list.filter(s => !gone.includes(s));
+  }
   cur.undo.push(op);
   scheduleRedraw(); saveSoon(); changed();
 }

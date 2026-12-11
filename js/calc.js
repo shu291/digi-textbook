@@ -2,7 +2,8 @@
 // 本ごとに1枚。ページをめくっても消えない。指でずらせるので紙はいくらでも広い。
 import { Prefs } from './db.js';
 import { drawState } from './draw.js';
-import { $, $$, clamp, debounce } from './util.js';
+import { $, $$, clamp, debounce, toast } from './util.js';
+import { createPenTap, scribbleHits } from './gesture.js';
 
 const COLORS = ['#20242b', '#2a6bd6', '#d03b3b'];
 const PEN_W = 2.2;      // 線の太さ(px)
@@ -181,12 +182,28 @@ function segDist(x, y, a, b) {
 function undo() {
   const op = C.undo.pop();
   if (!op) return;
-  if (op.type === 'add') C.list = C.list.filter(s => s !== op.stroke);
-  else if (op.type === 'del') C.list.splice(Math.min(op.index, C.list.length), 0, op.stroke);
-  else { C.list = op.list; C.ox = op.ox; C.oy = op.oy; C.z = op.z; }
+  revert(op);
   redraw();
   syncButtons();
   saveSoon();
+}
+
+function revert(op) {
+  if (op.type === 'add') C.list = C.list.filter(s => s !== op.stroke);
+  else if (op.type === 'del') C.list.splice(Math.min(op.index, C.list.length), 0, op.stroke);
+  else if (op.type === 'scrub') op.items.forEach(i => C.list.splice(Math.min(i.index, C.list.length), 0, i.stroke));
+  else { C.list = op.list; C.ox = op.ox; C.oy = op.oy; C.z = op.z; }
+}
+
+// ぐしゃぐしゃ塗ったら下の線を消す（塗った線も残さない）。消したら true
+function scrub(s) {
+  const px = x => x.pts.map(([a, b]) => [a * C.z, b * C.z]);
+  const before = C.list.filter(x => x !== s);
+  const hits = new Set(scribbleHits(px(s), before.map(px)));
+  if (!hits.size) return false;
+  C.undo.push({ type: 'scrub', items: before.map((stroke, index) => ({ stroke, index })).filter(i => hits.has(i.index)) });
+  C.list = before.filter((_, i) => !hits.has(i));
+  return true;
 }
 
 // まちがえて押しても「もどす」で戻せる
@@ -212,6 +229,7 @@ function bindPaper() {
   const cv = el.cv;
   const fingers = new Map();
   let pen = null; // 描いている指/ペン: { id, stroke }
+  const penTap = createPenTap();
 
   // iPad の「スクリブル」や長押しメニューに横取りされないようにする
   cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
@@ -231,6 +249,7 @@ function bindPaper() {
       if (e.pointerType === 'pen') fingers.clear(); // 先に触れた手のひらは無視する
       const [x, y] = at(e);
       pen = { id: e.pointerId, type: e.pointerType, stroke: null, x: e.clientX, y: e.clientY };
+      penTap.down(e, C.undo[C.undo.length - 1] ?? null);
       if (C.eraser) { eraseAt(x, y); return; }
       pen.stroke = { color: C.color, pts: [[x, y]] };
       C.list.push(pen.stroke);
@@ -242,6 +261,7 @@ function bindPaper() {
     if (pen?.type === 'pen') return; // ペンで書いている間の手のひら
     if (pen?.type === 'touch') {     // 2本目の指が来たら、描きかけを捨ててずらす・拡大の操作にする
       C.list = C.list.filter(s => s !== pen.stroke);
+      penTap.cancel();
       fingers.set(pen.id, { x: pen.x, y: pen.y });
       pen = null;
       redraw();
@@ -253,6 +273,7 @@ function bindPaper() {
     if (pen && e.pointerId === pen.id) {
       pen.x = e.clientX;
       pen.y = e.clientY;
+      penTap.move(e);
       let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       if (!evs.length) evs = [e];
       for (const ev of evs) {
@@ -291,8 +312,15 @@ function bindPaper() {
   const end = e => {
     fingers.delete(e.pointerId);
     if (pen && e.pointerId === pen.id) {
-      if (pen.stroke) {
-        C.undo.push({ type: 'add', stroke: pen.stroke });
+      const tap = e.type === 'pointerup' ? penTap.up() : (penTap.cancel(), null);
+      if (tap) { // ペン先トントン: 付いた点や消えた線を戻して、消しゴムを切り替える
+        C.list = C.list.filter(s => s !== pen.stroke);
+        while (C.undo.length && C.undo[C.undo.length - 1] !== tap.mark) revert(C.undo.pop());
+        C.eraser = !C.eraser;
+        toast(C.eraser ? '消しゴム' : 'ペン');
+        redraw();
+      } else if (pen.stroke) {
+        if (!scrub(pen.stroke)) C.undo.push({ type: 'add', stroke: pen.stroke });
         redraw();
       }
       pen = null;

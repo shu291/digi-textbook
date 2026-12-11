@@ -14,6 +14,7 @@ const C = {
   list: [],             // [{color, pts:[[x,y]...]}] 座標は紙の上の px
   undo: [],
   ox: 0, oy: 0,         // 紙をずらした量
+  z: 1,                 // 紙の拡大率
   color: COLORS[0],
   eraser: false,
   size: 0.42,           // 画面に占める割合
@@ -30,7 +31,7 @@ export function initCalc({ penDetected }) {
   el = {
     reader: $('#reader'), pane: $('#calcPane'), paper: $('#calcPaper'), cv: $('#calcCanvas'),
     handle: $('#calcHandle'), undo: $('#calcUndo'), eraser: $('#calcEraser'),
-    clear: $('#calcClear'), close: $('#calcClose'), btn: $('#calcBtn'), dockBtn: $('#dockCalc'),
+    clear: $('#calcClear'), zoom: $('#calcZoom'), close: $('#calcClose'), btn: $('#calcBtn'), dockBtn: $('#dockCalc'),
   };
   ctx = el.cv.getContext('2d');
 
@@ -42,6 +43,12 @@ export function initCalc({ penDetected }) {
   el.eraser.onclick = () => { C.eraser = !C.eraser; syncButtons(); };
   el.undo.onclick = undo;
   el.clear.onclick = clearAll;
+  el.zoom.onclick = () => { // 倍率の表示を押すと100%に戻る
+    const w = el.paper.clientWidth / 2, h = el.paper.clientHeight / 2;
+    zoomTo(1, w, h, w, h);
+    syncButtons();
+    saveSoon();
+  };
 
   bindPaper();
   bindHandle();
@@ -57,11 +64,13 @@ export async function loadCalc(bookId) {
   C.list = [];
   C.undo = [];
   C.ox = C.oy = 0;
+  C.z = 1;
   const saved = await Prefs.get(KEY(bookId));
   if (C.bookId !== bookId || !saved) return;
   C.list = saved.list.concat(C.list);
   C.ox = saved.ox || 0;
   C.oy = saved.oy || 0;
+  C.z = saved.z || 1;
   if (isCalcOpen()) redraw();
   syncButtons();
 }
@@ -104,12 +113,16 @@ function syncButtons() {
   el.eraser.classList.toggle('active', C.eraser);
   el.undo.disabled = !C.undo.length;
   el.clear.disabled = !C.list.length;
+  const pct = Math.round(C.z * 100);
+  el.zoom.hidden = pct === 100;
+  el.zoom.textContent = `${pct}%`;
 }
 
 // ---- 描画 ----
 function setBrush() {
   const dpr = window.devicePixelRatio || 1;
-  ctx.setTransform(dpr, 0, 0, dpr, -C.ox * dpr, -C.oy * dpr);
+  const k = dpr * C.z;
+  ctx.setTransform(k, 0, 0, k, -C.ox * k, -C.oy * k);
   ctx.lineCap = ctx.lineJoin = 'round';
   ctx.lineWidth = PEN_W;
 }
@@ -132,14 +145,24 @@ function redraw() {
   ctx.clearRect(0, 0, el.cv.width, el.cv.height);
   setBrush();
   for (const s of C.list) strokeLine(s);
-  el.paper.style.backgroundPosition = `${-C.ox}px ${-C.oy}px`;
+  el.paper.style.backgroundSize = `${28 * C.z}px ${28 * C.z}px`;
+  el.paper.style.backgroundPosition = `${-C.ox * C.z}px ${-C.oy * C.z}px`;
+}
+
+// 画面上の点 (x0,y0) にあった紙の場所を、倍率 z で (x1,y1) に持ってくる
+function zoomTo(z, x0, y0, x1, y1) {
+  const nz = clamp(z, 0.5, 4);
+  C.ox = Math.max(0, C.ox + x0 / C.z - x1 / nz);
+  C.oy = Math.max(0, C.oy + y0 / C.z - y1 / nz);
+  C.z = nz;
+  redraw();
 }
 
 // ---- 編集 ----
 function eraseAt(x, y) {
   for (let i = C.list.length - 1; i >= 0; i--) {
     const p = C.list[i].pts;
-    const hit = p.some((a, j) => segDist(x, y, a, p[j + 1] || a) <= ERASE_R);
+    const hit = p.some((a, j) => segDist(x, y, a, p[j + 1] || a) <= ERASE_R / C.z);
     if (!hit) continue;
     C.undo.push({ type: 'del', stroke: C.list[i], index: i });
     C.list.splice(i, 1);
@@ -160,7 +183,7 @@ function undo() {
   if (!op) return;
   if (op.type === 'add') C.list = C.list.filter(s => s !== op.stroke);
   else if (op.type === 'del') C.list.splice(Math.min(op.index, C.list.length), 0, op.stroke);
-  else { C.list = op.list; C.ox = op.ox; C.oy = op.oy; }
+  else { C.list = op.list; C.ox = op.ox; C.oy = op.oy; C.z = op.z; }
   redraw();
   syncButtons();
   saveSoon();
@@ -169,9 +192,10 @@ function undo() {
 // まちがえて押しても「もどす」で戻せる
 function clearAll() {
   if (!C.list.length) return;
-  C.undo.push({ type: 'clear', list: C.list, ox: C.ox, oy: C.oy });
+  C.undo.push({ type: 'clear', list: C.list, ox: C.ox, oy: C.oy, z: C.z });
   C.list = [];
   C.ox = C.oy = 0;
+  C.z = 1;
   redraw();
   syncButtons();
   saveSoon();
@@ -179,7 +203,7 @@ function clearAll() {
 
 function save() {
   if (!C.bookId) return;
-  Prefs.set(KEY(C.bookId), { list: C.list, ox: C.ox, oy: C.oy }).catch(e => console.error(e));
+  Prefs.set(KEY(C.bookId), { list: C.list, ox: C.ox, oy: C.oy, z: C.z }).catch(e => console.error(e));
 }
 const saveSoon = debounce(save, 400);
 
@@ -195,7 +219,7 @@ function bindPaper() {
 
   const at = e => {
     const r = cv.getBoundingClientRect();
-    return [e.clientX - r.left + C.ox, e.clientY - r.top + C.oy];
+    return [(e.clientX - r.left) / C.z + C.ox, (e.clientY - r.top) / C.z + C.oy];
   };
 
   cv.addEventListener('pointerdown', e => {
@@ -206,7 +230,7 @@ function bindPaper() {
     if (draws && !pen && !(e.pointerType === 'touch' && fingers.size)) {
       if (e.pointerType === 'pen') fingers.clear(); // 先に触れた手のひらは無視する
       const [x, y] = at(e);
-      pen = { id: e.pointerId, type: e.pointerType, stroke: null };
+      pen = { id: e.pointerId, type: e.pointerType, stroke: null, x: e.clientX, y: e.clientY };
       if (C.eraser) { eraseAt(x, y); return; }
       pen.stroke = { color: C.color, pts: [[x, y]] };
       C.list.push(pen.stroke);
@@ -216,9 +240,9 @@ function bindPaper() {
     }
     if (e.pointerType !== 'touch') return;
     if (pen?.type === 'pen') return; // ペンで書いている間の手のひら
-    if (pen?.type === 'touch') {     // 2本目の指が来たら、描きかけを捨ててずらす操作にする
+    if (pen?.type === 'touch') {     // 2本目の指が来たら、描きかけを捨ててずらす・拡大の操作にする
       C.list = C.list.filter(s => s !== pen.stroke);
-      fingers.set(pen.id, { x: e.clientX, y: e.clientY });
+      fingers.set(pen.id, { x: pen.x, y: pen.y });
       pen = null;
       redraw();
     }
@@ -227,6 +251,8 @@ function bindPaper() {
 
   cv.addEventListener('pointermove', e => {
     if (pen && e.pointerId === pen.id) {
+      pen.x = e.clientX;
+      pen.y = e.clientY;
       let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       if (!evs.length) evs = [e];
       for (const ev of evs) {
@@ -234,7 +260,7 @@ function bindPaper() {
         if (!pen.stroke) { eraseAt(x, y); continue; }
         const pts = pen.stroke.pts;
         const [lx, ly] = pts[pts.length - 1];
-        if (Math.hypot(x - lx, y - ly) < 0.8) continue;
+        if (Math.hypot(x - lx, y - ly) < 0.8 / C.z) continue;
         pts.push([x, y]);
         // 書いている間は最後の1区間だけ足す（全部描き直すと線が増えるほど重くなる）
         setBrush();
@@ -244,12 +270,22 @@ function bindPaper() {
     }
     const f = fingers.get(e.pointerId);
     if (!f) return;
-    const n = fingers.size;
-    C.ox = Math.max(0, C.ox - (e.clientX - f.x) / n);
-    C.oy = Math.max(0, C.oy - (e.clientY - f.y) / n);
+    // 1本指はずらすだけ。2本指は指の間の広さで拡大縮小しながらずらす
+    const r = cv.getBoundingClientRect();
+    const grip = () => {
+      const [a, b = a] = [...fingers.values()];
+      return {
+        x: (a.x + b.x) / 2 - r.left,
+        y: (a.y + b.y) / 2 - r.top,
+        d: Math.hypot(a.x - b.x, a.y - b.y),
+      };
+    };
+    const from = grip();
     f.x = e.clientX;
     f.y = e.clientY;
-    redraw();
+    const to = grip();
+    zoomTo(from.d ? C.z * (to.d / from.d) : C.z, from.x, from.y, to.x, to.y);
+    syncButtons();
   });
 
   const end = e => {

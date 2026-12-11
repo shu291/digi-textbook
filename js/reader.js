@@ -85,6 +85,14 @@ export function initReader() {
 }
 
 // ============================================================ 開閉
+// ブラウザの上の帯の色。null で元（端末の明暗に合わせた色）に戻す
+function setThemeColor(color) {
+  for (const m of $$('meta[name="theme-color"]')) {
+    if (!m.dataset.base) m.dataset.base = m.content;
+    m.content = color || m.dataset.base;
+  }
+}
+
 export async function openBook(bookId, pageNo) {
   const book = await Books.get(bookId);
   if (!book) { toast('教科書が見つかりません'); return; }
@@ -100,6 +108,7 @@ export async function openBook(bookId, pageNo) {
   for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text });
 
   document.body.classList.add('reading');
+  setThemeColor('#f7f3ea');
   el.reader.hidden = false;
   el.title.textContent = book.title;
   el.slider.max = R.total;
@@ -130,6 +139,7 @@ export function closeReader() {
   R.missMode = false;
   el.missBtn?.classList.remove('active');
   document.body.classList.remove('reading');
+  setThemeColor(null);
   el.reader.hidden = true;
   const book = R.book;
   const page = R.pageNo;

@@ -179,6 +179,12 @@
         </svg>
         <span>ミス登録</span>
       </button>
+      <button class="ma-btn ma-calc" id="calcBtn">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M9 6h6M9 11h.01M12 11h.01M15 11h.01M9 15h.01M12 15h.01M15 15h.01M9 18h.01M12 18h.01M15 18h.01"/>
+        </svg>
+        <span>計算</span>
+      </button>
     </div>
   </footer>
 
@@ -189,6 +195,9 @@
     </button>
     <button class="dock-btn" id="dockRedo" aria-label="やり直す" disabled>
       <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 15-6.7L21 13"/></svg>
+    </button>
+    <button class="dock-btn" id="dockCalc" aria-label="計算スペース">
+      <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="2" width="14" height="20" rx="2.5"/><path d="M9 6h6M9 11h.01M12 11h.01M15 11h.01M9 15h.01M12 15h.01M15 15h.01"/></svg>
     </button>
     <button class="dock-btn dock-show" id="dockShow" aria-label="バーを表示">
       <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
@@ -202,6 +211,22 @@
       <button class="btn prime" id="jbOk">できた！</button>
       <button class="icon-btn small" id="jbLater" aria-label="あとで">✕</button>
     </div>
+  </div>
+
+  <!-- 計算スペース -->
+  <div id="calcPane" hidden>
+    <div id="calcHandle" aria-label="広さを変える"></div>
+    <div class="calc-head">
+      <button class="calc-color" data-calc-color="#20242b" style="--c:#20242b" aria-label="黒ペン"></button>
+      <button class="calc-color" data-calc-color="#2a6bd6" style="--c:#2a6bd6" aria-label="青ペン"></button>
+      <button class="calc-color" data-calc-color="#d03b3b" style="--c:#d03b3b" aria-label="赤ペン"></button>
+      <button class="calc-btn" id="calcEraser">消しゴム</button>
+      <button class="calc-btn" id="calcUndo">もどす</button>
+      <span class="calc-space"></span>
+      <button class="calc-btn" id="calcClear">全部消す</button>
+      <button class="calc-btn" id="calcClose" aria-label="計算スペースを閉じる">✕</button>
+    </div>
+    <div id="calcPaper"><canvas id="calcCanvas"></canvas></div>
   </div>
 
   <aside id="sidePanel" hidden>

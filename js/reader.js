@@ -2,6 +2,7 @@
 import { Books, Pages, Images, Strokes, Prefs } from './db.js';
 import * as draw from './draw.js';
 import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
+import { createPenTap } from './gesture.js';
 import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } from './util.js';
 import { searchBook, startOcr, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
@@ -359,6 +360,9 @@ function toPageNorm(e) {
   return { x: clamp(nx, 0, 1), y: clamp(ny, 0, 1) };
 }
 
+// 画面に表示されているページの幅(px)。拡大中はその分大きい
+const screenPageWidth = () => R.curBox.w * R.view.scale;
+
 // ============================================================ ジェスチャ
 // Apple Pencil を初めて検出したら「指=スクロール」に自動切替
 function penDetected() {
@@ -373,6 +377,7 @@ function penDetected() {
 }
 
 function bindGestures() {
+  const penTap = createPenTap();
   const pointers = new Map();
   let gesture = null;   // {type: 'draw'|'press'|'pinch', ...}
   let lastTap = null;   // {t, x, y}
@@ -401,7 +406,9 @@ function bindGestures() {
       const wantsDraw = draw.isDrawingTool() &&
         (e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && drawState.fingerDraw));
       const pt = wantsDraw ? toPageNorm(e) : null;
+      const mark = draw.undoMark();
       if (pt && draw.beginStroke(pt.x, pt.y)) {
+        penTap.down(e, mark);
         gesture = { type: 'draw', id: e.pointerId };
       } else {
         gesture = {
@@ -411,7 +418,7 @@ function bindGestures() {
         };
       }
     } else if (pointers.size === 2) {
-      if (gesture?.type === 'draw') draw.endStroke(true); // 誤タッチ: 描きかけ破棄
+      if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); } // 誤タッチ: 描きかけ破棄
       if (gesture?.type === 'missrect') updateMissSel(null);
       if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, false);
       const [p1, p2] = [...pointers.values()];
@@ -436,6 +443,7 @@ function bindGestures() {
     }
 
     if (gesture.type === 'draw') {
+      penTap.move(e);
       let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       if (!evs.length) evs = [e]; // 対応外ブラウザや合成イベントでは空になる
       for (const ev of evs) {
@@ -495,7 +503,15 @@ function bindGestures() {
       return;
     }
     if (gesture.type === 'draw') {
-      draw.endStroke();
+      if (e.pointerId !== gesture.id) return;
+      const tap = penTap.up();
+      if (tap) {
+        draw.endStroke(true);
+        draw.rollback(tap.mark);
+        toggleEraser();
+      } else {
+        draw.endStroke(false, screenPageWidth());
+      }
       gesture = null;
       return;
     }
@@ -522,7 +538,7 @@ function bindGestures() {
   stage.addEventListener('pointerup', finish);
   stage.addEventListener('pointercancel', e => {
     pointers.delete(e.pointerId);
-    if (gesture?.type === 'draw') draw.endStroke(true);
+    if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); }
     if (gesture?.type === 'missrect') updateMissSel(null);
     if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, true);
     gesture = null;
@@ -701,8 +717,18 @@ function updateSheetHud() {
 }
 
 // ---- ツール ----
+let lastDrawTool = 'pen';
+
+// ペン先トントン: 消しゴム ⇄ 直前に使っていたペン類
+function toggleEraser() {
+  const next = drawState.tool === 'eraser' ? lastDrawTool : 'eraser';
+  setTool(next);
+  toast({ pen: 'ペン', marker: 'マーカー', memo: '暗記マーカー', eraser: '消しゴム' }[next]);
+}
+
 function setTool(tool) {
   drawState.tool = tool;
+  if (['pen', 'marker', 'memo'].includes(tool)) lastDrawTool = tool;
   if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); }
   $$('#rdFoot [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
   renderSubTools();
@@ -763,7 +789,7 @@ function renderSubTools() {
     html += `<span class="subtool-hint">緑で塗る → 赤シートONでかくれる</span>`;
     html += sizeRow(drawState.memoSize);
   } else if (t === 'eraser') {
-    html += `<span class="subtool-hint">消したい線をなぞってね</span>`;
+    html += `<span class="subtool-hint">消したい線をなぞってね（ペン先トントンで戻る）</span>`;
   }
   box.innerHTML = html;
   $$('[data-color]', box).forEach(b => {

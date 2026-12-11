@@ -743,3 +743,6 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 .ocr-queue li { margin-bottom: 8px; }
 .ocr-queue li span { display: inline-block; vertical-align: middle; width: calc(100% - 76px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ocr-queue small { display: block; color: var(--sub); font-size: 12px; }
+
+/* 版の番号（更新できたかを見分ける用） */
+#appVer { order: 9; margin-left: auto; align-self: center; font-size: 11px; color: var(--sub); }

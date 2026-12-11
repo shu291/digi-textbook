@@ -17,7 +17,10 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
+const APP_VER = 'v1.17'; // 版を上げるときは sw.js の VER も一緒に
+
 async function init() {
+  $('#appVer').textContent = APP_VER;
   await openDb();
   drawState.fingerDraw = await Prefs.get('fingerDraw', true);
   drawState.penSeen = await Prefs.get('penSeen', false);
@@ -833,7 +836,7 @@ async function openSettings() {
         <input type="file" id="stImportFile" accept="application/json,.json" hidden>
       </div>
     </div>
-    <p class="modal-note">じぶん教科書 v1.16 ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
+    <p class="modal-note">じぶん教科書 ${APP_VER} ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
     <div class="modal-btns"><button class="btn prime" data-x>閉じる</button></div>`);
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('#stPersist')?.addEventListener('click', async () => {

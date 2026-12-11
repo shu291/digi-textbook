@@ -17,10 +17,11 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.17'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.18'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
+  $('#appVer').onclick = forceUpdate;
   await openDb();
   drawState.fingerDraw = await Prefs.get('fingerDraw', true);
   drawState.penSeen = await Prefs.get('penSeen', false);
@@ -61,8 +62,46 @@ async function init() {
   const swWanted = location.protocol === 'https:' ||
     (['localhost', '127.0.0.1'].includes(location.hostname) && new URLSearchParams(location.search).has('sw'));
   if ('serviceWorker' in navigator && swWanted) {
-    navigator.serviceWorker.register('./sw.js').catch(() => {});
+    setupUpdates();
   }
+}
+
+// ============================================================ アプリの更新
+function setupUpdates() {
+  const sw = navigator.serviceWorker;
+  const hadOld = !!sw.controller; // 初めて入れたときは読み直さない
+  sw.addEventListener('controllerchange', () => {
+    if (!hadOld) return;
+    // 読んでいる最中などに勝手に読み直すと困るので、本棚にいるときだけ
+    const idle = !document.body.classList.contains('reading') && $('#modalRoot').hidden &&
+      $('#review').hidden && !ocrJob.running;
+    if (idle) location.reload();
+    else toast('新しい版が届きました。版の番号を押すと切り替わります');
+  });
+  sw.register('./sw.js', { updateViaCache: 'none' }).then(reg => {
+    // iPad はアプリを閉じても裏に残るので、画面に戻るたびに新しい版を確かめる
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+}
+
+// 版の番号を押したとき: 保存してあるアプリ本体を捨てて、取り直す（教科書や書き込みは消えない）
+async function forceUpdate() {
+  toast('更新を確かめています…');
+  try {
+    const res = await fetch('./sw.js', { cache: 'no-store' });
+    if (!res.ok) throw new Error(res.status);
+  } catch {
+    toast('ネットにつながっていないので更新できません');
+    return;
+  }
+  for (const key of await caches.keys()) {
+    if (!key.startsWith('digi-textbook-app-')) continue;
+    const reqs = await (await caches.open(key)).keys();
+    await Promise.all(reqs.map(r => fetch(r.url, { cache: 'reload' }).catch(() => {})));
+    await caches.delete(key);
+  }
+  for (const reg of await navigator.serviceWorker?.getRegistrations() ?? []) await reg.unregister();
+  location.reload();
 }
 
 // ============================================================ 本棚 / ミス復習 タブ

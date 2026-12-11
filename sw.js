@@ -1,6 +1,6 @@
 // Service Worker: アプリ本体とCDNライブラリをキャッシュしてオフラインでも動くように
 // 注意: アプリのファイルを変更したら、このバージョンを上げること（キャッシュが更新される）
-const VER = 'v1.17.0';
+const VER = 'v1.18.0';
 const APP_CACHE = `digi-textbook-app-${VER}`;
 const CDN_CACHE = 'digi-textbook-cdn-v1';
 
@@ -29,7 +29,10 @@ const CDN_HOSTS = ['cdn.jsdelivr.net', 'tessdata.projectnaptha.com'];
 
 self.addEventListener('install', e => {
   e.waitUntil(
-    caches.open(APP_CACHE).then(c => c.addAll(APP_ASSETS)).then(() => self.skipWaiting())
+    caches.open(APP_CACHE)
+      // ブラウザの一時保存(10分)にある古いファイルを拾わないよう、必ずサーバーから取り直す
+      .then(c => c.addAll(APP_ASSETS.map(u => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -69,7 +72,7 @@ self.addEventListener('fetch', e => {
   if (req.mode === 'navigate') {
     e.respondWith((async () => {
       try {
-        const res = await fetch(req);
+        const res = await fetch(req.url, { cache: 'no-cache' });
         const c = await caches.open(APP_CACHE);
         c.put('./index.html', res.clone());
         return res;
@@ -83,7 +86,7 @@ self.addEventListener('fetch', e => {
   // その他のアプリファイル: キャッシュを返しつつ裏で更新
   e.respondWith((async () => {
     const cached = await caches.match(req);
-    const update = fetch(req).then(res => {
+    const update = fetch(req, { cache: 'no-cache' }).then(res => {
       if (res.ok) caches.open(APP_CACHE).then(c => c.put(req, res.clone()));
       return res;
     }).catch(() => null);

@@ -1,5 +1,5 @@
 // OCR（Tesseract.js）と全文検索
-import { Pages, Images } from './db.js';
+import { Books, Pages, Images, Prefs } from './db.js';
 import { cleanText, foldText } from './util.js';
 
 const TESS_URL = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
@@ -20,49 +20,117 @@ function loadTesseract() {
   return tessLoading;
 }
 
-// 実行中ジョブ（同時に1冊だけ）
+// 文字認識は1冊ずつ。実行中に頼まれた本は順番待ちに並べる
+const QUEUE_KEY = 'ocrQueue';
 export const ocrJob = {
   running: false, bookId: null, bookTitle: '',
   done: 0, total: 0, cancelRequested: false,
+  current: null,  // いま認識している予約
+  queue: [],      // 順番待ち [{bookId, title, force, at}]
   onUpdate: null,
+  onDone: null,   // 1冊終わるたび
+  onError: null,
 };
 function notify() { ocrJob.onUpdate?.(ocrJob); }
+// アプリを閉じても続きからできるように、予約は保存しておく
+const persist = () => Prefs.set(QUEUE_KEY, [ocrJob.current, ...ocrJob.queue].filter(Boolean))
+  .catch(e => console.error(e));
+
+export const isOcrQueued = bookId => ocrJob.running &&
+  (ocrJob.current?.bookId === bookId || ocrJob.queue.some(q => q.bookId === bookId));
+
+// force=true で認識済みページもやり直す。戻り値は 'started' | 'queued'
+export function queueOcr(book, { force = false } = {}) {
+  const known = ocrJob.current?.bookId === book.id || ocrJob.queue.find(q => q.bookId === book.id);
+  if (!known) ocrJob.queue.push({ bookId: book.id, title: book.title, force, at: Date.now() });
+  persist();
+  const state = ocrJob.running ? 'queued' : 'started';
+  run();
+  notify();
+  return state;
+}
+
 export function cancelOcr() { if (ocrJob.running) ocrJob.cancelRequested = true; }
 
-// force=true で認識済みページもやり直す
-export async function startOcr(book, { force = false } = {}) {
-  if (ocrJob.running) throw new Error('別の文字認識が実行中です。終わってから実行してください。');
-  await loadTesseract();
-  const pages = (await Pages.byBook(book.id)).filter(p => force || !p.text);
-  Object.assign(ocrJob, {
-    running: true, bookId: book.id, bookTitle: book.title,
-    done: 0, total: pages.length, cancelRequested: false,
-  });
+// 順番待ちから外す（認識中の本なら中止）
+export function dropOcr(bookId) {
+  ocrJob.queue = ocrJob.queue.filter(q => q.bookId !== bookId);
+  if (ocrJob.current?.bookId === bookId) cancelOcr();
+  persist();
   notify();
-  if (!pages.length) { ocrJob.running = false; notify(); return { done: 0, total: 0 }; }
+}
 
-  const worker = await Tesseract.createWorker(['jpn', 'eng'], 1, { langPath: LANG_PATH, gzip: true });
-  let ok = 0;
-  try {
-    for (const p of pages) {
-      if (ocrJob.cancelRequested) break;
-      const img = await Images.get(book.id, p.pageNo);
-      if (img?.blob) {
-        const { data } = await worker.recognize(img.blob);
-        p.text = cleanText(data.text);
-        p.textSource = 'ocr';
-        await Pages.put(p);
-        ok++;
-      }
-      ocrJob.done++;
-      notify();
-    }
-  } finally {
-    await worker.terminate().catch(() => {});
-    ocrJob.running = false;
-    notify();
+// 前回おわらなかった予約を再開する
+export async function resumeOcr() {
+  const saved = await Prefs.get(QUEUE_KEY, []);
+  for (const item of saved) {
+    if (ocrJob.current?.bookId !== item.bookId && !ocrJob.queue.some(q => q.bookId === item.bookId)) ocrJob.queue.push(item);
   }
-  return { done: ok, total: pages.length, cancelled: ocrJob.cancelRequested };
+  if (ocrJob.queue.length) run();
+}
+
+// 認識中は画面が消えないようにする（消えると iPad は処理を止めてしまう）
+let wakeLock = null;
+async function keepAwake() {
+  if (!ocrJob.running || document.hidden || (wakeLock && !wakeLock.released)) return;
+  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* 対応外・省電力中 */ }
+}
+document.addEventListener('visibilitychange', keepAwake);
+
+async function run() {
+  if (ocrJob.running || !ocrJob.queue.length) return;
+  ocrJob.running = true;
+  keepAwake();
+  let worker = null;
+  try {
+    while (ocrJob.queue.length) {
+      const item = ocrJob.queue.shift();
+      const book = await Books.get(item.bookId);
+      if (!book) { persist(); continue; } // 待っている間に削除された
+      // force のときも、この予約で読み終わったページは飛ばす（再開用）
+      const pages = (await Pages.byBook(book.id))
+        .filter(p => !p.text || (item.force && !(p.ocrAt >= item.at)));
+      Object.assign(ocrJob, {
+        current: item, bookId: book.id, bookTitle: book.title,
+        done: 0, total: pages.length, cancelRequested: false,
+      });
+      persist();
+      notify();
+      if (pages.length) {
+        await loadTesseract();
+        worker ||= await Tesseract.createWorker(['jpn', 'eng'], 1, { langPath: LANG_PATH, gzip: true });
+      }
+      for (const p of pages) {
+        if (ocrJob.cancelRequested) break;
+        const img = await Images.get(book.id, p.pageNo);
+        if (img?.blob) {
+          const { data } = await worker.recognize(img.blob);
+          if (ocrJob.cancelRequested && !(await Books.get(book.id))) break;
+          p.text = cleanText(data.text);
+          p.textSource = 'ocr';
+          p.ocrAt = Date.now();
+          await Pages.put(p);
+        }
+        ocrJob.done++;
+        notify();
+      }
+      const result = { title: book.title, done: ocrJob.done, total: ocrJob.total, cancelled: ocrJob.cancelRequested };
+      ocrJob.current = null;
+      persist();
+      ocrJob.onDone?.(result);
+    }
+  } catch (e) {
+    console.error(e);
+    if (ocrJob.current) ocrJob.queue.unshift(ocrJob.current); // 予約は残して、次の機会にやり直す
+    ocrJob.current = null;
+    persist();
+    ocrJob.onError?.(e);
+  } finally {
+    Object.assign(ocrJob, { running: false, current: null, bookId: null });
+    notify();
+    wakeLock?.release().catch(() => {});
+    await worker?.terminate().catch(() => {});
+  }
 }
 
 export async function ocrStatus(bookId) {

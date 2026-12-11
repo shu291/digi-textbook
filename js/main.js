@@ -1,7 +1,7 @@
 // 本棚・PDF取り込み・全体検索・設定・バックアップ・OCR進捗バー
 import { openDb, Books, Pages, Images, Strokes, Prefs } from './db.js';
 import { importPdf, appendPdf, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
-import { startOcr, cancelOcr, ocrJob, searchAll, ocrStatus } from './ocr.js';
+import { queueOcr, cancelOcr, dropOcr, resumeOcr, isOcrQueued, ocrJob, searchAll, ocrStatus } from './ocr.js';
 import { initReader, openBook } from './reader.js';
 import { initReview, openReview } from './review.js';
 import { drawState } from './draw.js';
@@ -26,6 +26,12 @@ async function init() {
   bindShelf();
   await renderShelf();
   ocrJob.onUpdate = updateOcrBar;
+  ocrJob.onDone = r => toast(r.cancelled && r.done < r.total
+    ? `「${r.title}」の文字認識を中止しました（${r.done}ページまで完了）`
+    : `「${r.title}」の文字認識が終わりました！検索できるよ`);
+  ocrJob.onError = e => toast(`文字認識が止まりました（予約は残っています）: ${e?.message || e}`);
+  resumeOcr().catch(e => console.error(e));
+  window.addEventListener('online', () => resumeOcr().catch(e => console.error(e)));
   window.addEventListener('shelf-refresh', () => renderShelf());
   window.addEventListener('rotate-request', async e => {
     const book = await Books.get(e.detail);
@@ -260,6 +266,9 @@ function startImportFlow(file) {
         `<button class="subject-opt ${i === SUBJECTS.length - 1 ? 'active' : ''}" data-id="${s.id}" style="--sc:${s.color}">${s.name}</button>`
       ).join('')}</div>
     </div>
+    <label class="check-row"><input type="checkbox" id="impOcr" checked>
+      <span>文字認識（OCR）もする<small>検索に必要。ほかの本を認識中なら順番待ちになります。文字入りのPDFは不要なので飛ばします</small></span>
+    </label>
     <p class="modal-note">サイズ: ${fmtBytes(file.size)}。ページを画像にしてこの端末に保存します。</p>
     <div class="modal-btns">
       <button class="btn ghost" data-x>キャンセル</button>
@@ -276,6 +285,7 @@ function startImportFlow(file) {
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('[data-ok]').onclick = async () => {
     const title = box.querySelector('#impTitle').value.trim() || defTitle;
+    const wantOcr = box.querySelector('#impOcr').checked;
     let cancelled = false;
     box.innerHTML = `
       <h3 class="modal-title">取り込み中…</h3>
@@ -300,12 +310,7 @@ function startImportFlow(file) {
       if (book) {
         await renderShelf();
         toast(`「${book.title}」を追加しました（${book.pageCount}ページ）`);
-        if (!book.hasTextLayer) {
-          const doOcr = await confirmDlg(
-            `このPDFには文字データがありません。<br>検索を使うには<b>文字認識（OCR）</b>が必要です。<br><small>今すぐ始めますか？（読みながらでも裏で進みます）</small>`,
-            { ok: '今すぐ始める', cancel: 'あとで' });
-          if (doOcr) startOcr(book).catch(e => toast(e.message));
-        }
+        if (wantOcr && !book.hasTextLayer) addOcr(book);
       } else {
         toast('取り込みを中止しました');
       }
@@ -334,9 +339,9 @@ async function openBookMenu(book) {
       </button>
       <button class="menu-item" id="bmEdit"><span>名前・教科を変える</span></button>
       <button class="menu-item" id="bmCover"><span>表紙を変える</span><small>写真や本の中のページを表紙にできます</small></button>
-      <button class="menu-item" id="bmOcr" ${ocrJob.running ? 'disabled' : ''}>
-        <span>文字認識（OCR）を実行</span>
-        <small>文字データ ${st.withText} / ${st.total} ページ${ocrJob.running ? '・実行中…' : ''}</small>
+      <button class="menu-item" id="bmOcr" ${isOcrQueued(book.id) ? 'disabled' : ''}>
+        <span>${ocrJob.running ? '文字認識（OCR）を予約' : '文字認識（OCR）を実行'}</span>
+        <small>文字データ ${st.withText} / ${st.total} ページ${isOcrQueued(book.id) ? '・予約ずみ' : ''}</small>
       </button>
       <button class="menu-item" id="bmRotate">
         <span>ページの向きを回転</span>
@@ -353,7 +358,7 @@ async function openBookMenu(book) {
   box.querySelector('#bmRotate').onclick = () => { closeModal(); rotateFlow(book); };
   box.querySelector('#bmOcr').onclick = () => {
     closeModal();
-    startOcr(book).catch(e => toast(e.message));
+    addOcr(book);
   };
   box.querySelector('#bmDel').onclick = async () => {
     closeModal();
@@ -364,6 +369,7 @@ async function openBookMenu(book) {
       `「${escapeHtml(book.title)}」を削除する？<br><small>ページも書き込みもぜんぶ消えて、元に戻せません</small>${extra}`,
       { ok: '削除する', danger: true });
     if (!ok) return;
+    dropOcr(book.id);
     await Books.remove(book.id);
     if (missCount) await deleteMissOfBook(book.id);
     await renderShelf();
@@ -499,8 +505,8 @@ function confirmAppend(book, file) {
         if (res.textPages < res.added / 2) {
           const doOcr = await confirmDlg(
             `追加したページには文字データがありません。<br>検索も使うなら<b>文字認識（OCR）</b>をどうぞ。<br><small>足りないページだけ認識します（読みながらでも裏で進みます）</small>`,
-            { ok: '今すぐ始める', cancel: 'あとで' });
-          if (doOcr) startOcr(book).catch(e => toast(e.message));
+            { ok: ocrJob.running ? '順番待ちに入れる' : '今すぐ始める', cancel: 'やらない' });
+          if (doOcr) addOcr(book);
         }
       } else {
         toast('追加を中止しました（本は元のままです）');
@@ -740,7 +746,7 @@ async function runRotate(book, turns, range = {}) {
       const redo = await confirmDlg(
         `向きが変わったので、文字認識（OCR）をやり直すと検索が正確になります。<br><small>今やっておく？（読みながらでも裏で進みます）</small>`,
         { ok: 'やり直す', cancel: 'あとで' });
-      if (redo) startOcr(book, { force: true }).catch(e => toast(e.message));
+      if (redo) addOcr(book, { force: true });
     }
   } catch (err) {
     console.error(err);
@@ -827,7 +833,7 @@ async function openSettings() {
         <input type="file" id="stImportFile" accept="application/json,.json" hidden>
       </div>
     </div>
-    <p class="modal-note">じぶん教科書 v1.15 ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
+    <p class="modal-note">じぶん教科書 v1.16 ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
     <div class="modal-btns"><button class="btn prime" data-x>閉じる</button></div>`);
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('#stPersist')?.addEventListener('click', async () => {
@@ -907,19 +913,33 @@ async function importBackup(file) {
     .querySelector('[data-x]').onclick = closeModal;
 }
 
-// ============================================================ OCR 進捗バー
+// ============================================================ OCR の予約と進捗バー
+function addOcr(book, opts) {
+  if (queueOcr(book, opts) === 'queued') toast(`「${book.title}」を順番待ちに入れました`);
+}
+
+function openOcrQueue() {
+  const rows = [ocrJob.current, ...ocrJob.queue].filter(Boolean);
+  const box = openModal(`
+    <h3 class="modal-title">文字認識の順番</h3>
+    <ol class="ocr-queue">${rows.map(q => `
+      <li><span>${escapeHtml(q.title)}<small>${q === ocrJob.current ? '認識中' : '順番待ち'}</small></span>
+        <button class="mini-btn" data-drop="${q.bookId}">やめる</button></li>`).join('')}</ol>
+    <div class="modal-btns"><button class="btn ghost" data-x>閉じる</button></div>`);
+  box.querySelector('[data-x]').onclick = closeModal;
+  $$('[data-drop]', box).forEach(b => {
+    b.onclick = () => { dropOcr(b.dataset.drop); b.closest('li').remove(); };
+  });
+}
+
 function updateOcrBar(job) {
   const bar = $('#ocrBar');
   if (!job.running) {
     bar.hidden = true;
     bar.dataset.built = '';
-    if (job.total > 0) {
-      toast(job.cancelRequested && job.done < job.total
-        ? `文字認識を中止しました（${job.done}ページまで完了）`
-        : `「${job.bookTitle}」の文字認識が終わりました！検索できるよ`);
-    }
     return;
   }
+  if (!job.current) return; // 次の本の準備中
   if (!bar.dataset.built) {
     bar.innerHTML = `
       <svg viewBox="0 0 24 24" width="18" height="18" class="spin"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="42" stroke-dashoffset="14" stroke-linecap="round"/></svg>
@@ -927,12 +947,15 @@ function updateOcrBar(job) {
         <span id="ocrLabel"></span>
         <progress id="ocrProg" max="1" value="0"></progress>
       </div>
+      <button class="mini-btn" id="ocrList"></button>
       <button class="mini-btn" id="ocrCancel">中止</button>`;
     bar.querySelector('#ocrCancel').onclick = () => cancelOcr();
+    bar.querySelector('#ocrList').onclick = openOcrQueue;
     bar.dataset.built = '1';
   }
   bar.hidden = false;
   bar.querySelector('#ocrLabel').textContent = `「${job.bookTitle}」を文字認識中 ${job.done} / ${job.total}`;
+  bar.querySelector('#ocrList').textContent = job.queue.length ? `待ち ${job.queue.length}冊` : '順番';
   const prog = bar.querySelector('#ocrProg');
   prog.max = Math.max(1, job.total);
   prog.value = job.done;

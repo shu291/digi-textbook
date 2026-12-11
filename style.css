@@ -734,3 +734,12 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 .calc-under #rvMain { bottom: calc(var(--calc) + 74px); }
 .rv-start { display: block; width: 100%; min-height: 52px; margin-bottom: 10px; font-size: 15px; }
 .rv-plan { text-align: center; color: var(--sub); font-size: 13px; margin: 0 0 18px; }
+
+/* OCR の予約 */
+.check-row { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 10px; font-size: 14px; font-weight: 700; }
+.check-row input { width: 22px; height: 22px; flex: none; accent-color: var(--prime); }
+.check-row small { display: block; font-weight: 500; font-size: 12px; color: var(--sub); }
+.ocr-queue { margin: 0 0 12px; padding-left: 20px; }
+.ocr-queue li { margin-bottom: 8px; }
+.ocr-queue li span { display: inline-block; vertical-align: middle; width: calc(100% - 76px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ocr-queue small { display: block; color: var(--sub); font-size: 12px; }

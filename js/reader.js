@@ -4,7 +4,7 @@ import * as draw from './draw.js';
 import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
 import { createPenTap } from './gesture.js';
 import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } from './util.js';
-import { searchBook, startOcr, ocrJob, ocrStatus } from './ocr.js';
+import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
 import {
   CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
@@ -1222,14 +1222,10 @@ async function runReaderSearch() {
   });
 }
 
-async function runOcrFromReader(force = false) {
+function runOcrFromReader(force = false) {
   closeModal();
   closePanel();
-  try {
-    await startOcr(R.book, { force });
-  } catch (e) {
-    toast(e.message || '文字認識を開始できませんでした');
-  }
+  if (queueOcr(R.book, { force }) === 'queued') toast('順番待ちに入れました');
 }
 
 // ============================================================ Goodnotesへ送る
@@ -1301,8 +1297,8 @@ async function openReaderMenu() {
   const box = openModal(`
     <h3 class="modal-title">${escapeHtml(R.book.title)}</h3>
     <div class="menu-list">
-      <button class="menu-item" id="mOcr" ${ocrJob.running ? 'disabled' : ''}>
-        <span>文字認識（OCR）を実行</span><small>${ocrLabel}${ocrJob.running ? '・実行中…' : ''}</small>
+      <button class="menu-item" id="mOcr" ${isOcrQueued(R.book.id) ? 'disabled' : ''}>
+        <span>${ocrJob.running ? '文字認識（OCR）を予約' : '文字認識（OCR）を実行'}</span><small>${ocrLabel}${isOcrQueued(R.book.id) ? '・予約ずみ' : ''}</small>
       </button>
       <button class="menu-item" id="mGoodnotes">
         <span>Goodnotesなどに送る</span>

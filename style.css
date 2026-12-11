@@ -676,3 +676,36 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
   .ma-btn { flex-direction: column; gap: 1px; font-size: 11px; }
   .toolbar { flex-wrap: wrap; overflow-x: visible; }
 }
+
+/* ============ 教科書を開いている画面は、いつも明るく ============
+   上下を黒くしない。端末がダークモードでも同じ色にする。 */
+#reader {
+  --panel: #fffdf8; --panel2: #f7f3ea; --ink: #24292f; --sub: #6a7180; --line: #ddd5c3;
+  --prime: #2c4a85; --prime-ink: #fff; --shadow: 0 4px 18px rgba(40, 40, 60, .16);
+  --stage-bg: #ebe7dd; --bar-ink: #24292f;
+  color: var(--ink);
+}
+#reader .page-box { box-shadow: 0 2px 14px rgba(40, 40, 60, .18); }
+/* 上下のバー: 黒いぼかしをやめて、紙の色の帯にする */
+#reader .rd-top { background: rgba(247, 243, 234, .94); border-bottom: 1px solid var(--line); }
+#reader .rd-bottom { background: rgba(247, 243, 234, .94); border-top: 1px solid var(--line); }
+#reader #rdPageInd, #reader .lock-btn, #reader .pen-close, #reader .subtool-hint { color: var(--sub); }
+#reader .lock-btn.active { color: #fff; }
+#reader .tool-btn { color: var(--ink); }
+#reader .memo-btn { color: #23803d; }
+#reader .tool-btn.active, #reader .memo-btn.active { color: #fff; }
+#reader .tool-sep { background: var(--line); }
+#reader .ma-btn { color: var(--ink); background: var(--panel); border-color: var(--line); }
+#reader .ma-btn:active { background: var(--panel2); }
+#reader .ma-btn.active { color: #fff; background: var(--accent); border-color: var(--accent); }
+#reader #pageSlider::-webkit-slider-runnable-track { background: rgba(36, 41, 47, .22); }
+#reader #pageSlider::-webkit-slider-thumb { background: var(--prime); }
+#reader .subtools { background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); }
+#reader .color-chip { box-shadow: 0 0 0 1.5px rgba(36, 41, 47, .2); }
+#reader .color-chip.active { border-color: #fff; box-shadow: 0 0 0 2.5px var(--prime); }
+#reader .size-chip span { background: #7b8290; }
+#reader .size-chip.active { background: rgba(36, 41, 47, .12); }
+#reader .size-chip.active span { background: var(--ink); }
+#reader #focusDock { background: rgba(255, 253, 248, .88); border: 1px solid var(--line); box-shadow: var(--shadow); }
+#reader .dock-btn { color: var(--ink); }
+#reader .dock-btn:active { background: rgba(36, 41, 47, .12); }

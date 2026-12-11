@@ -22,6 +22,7 @@ const C = {
 };
 
 let el = {};
+let host = null; // いま計算スペースを出している画面（教科書 か 復習）
 let ctx = null;
 let onPen = null;
 
@@ -35,8 +36,10 @@ export function initCalc({ penDetected }) {
     clear: $('#calcClear'), zoom: $('#calcZoom'), close: $('#calcClose'), btn: $('#calcBtn'), dockBtn: $('#dockCalc'),
   };
   ctx = el.cv.getContext('2d');
+  host = el.reader;
 
   el.btn.onclick = el.dockBtn.onclick = () => (isCalcOpen() ? closeCalc() : openCalc());
+  // bookId が null のときは保存しない、使い捨ての紙
   el.close.onclick = closeCalc;
   $$('#calcPane [data-calc-color]').forEach(b => {
     b.onclick = () => { C.color = b.dataset.calcColor; C.eraser = false; syncButtons(); };
@@ -66,6 +69,8 @@ export async function loadCalc(bookId) {
   C.undo = [];
   C.ox = C.oy = 0;
   C.z = 1;
+  C.eraser = false;
+  if (!bookId) return;
   const saved = await Prefs.get(KEY(bookId));
   if (C.bookId !== bookId || !saved) return;
   C.list = saved.list.concat(C.list);
@@ -76,7 +81,12 @@ export async function loadCalc(bookId) {
   syncButtons();
 }
 
-export function openCalc() {
+export function openCalc(target = el.reader) {
+  if (target !== host) {
+    host.classList.remove('calc-side', 'calc-under');
+    host = target;
+    host.insertBefore(el.pane, host.querySelector('#sidePanel'));
+  }
   el.pane.hidden = false;
   applyLayout();
   fitCanvas();
@@ -86,17 +96,17 @@ export function openCalc() {
 export function closeCalc() {
   if (el.pane.hidden) return;
   el.pane.hidden = true;
-  el.reader.classList.remove('calc-side', 'calc-under');
+  host.classList.remove('calc-side', 'calc-under');
   el.btn.classList.remove('active');
   save();
 }
 
 // 横長の画面は右に、縦長の画面は下に出す
 function applyLayout() {
-  const side = el.reader.clientWidth > el.reader.clientHeight;
-  el.reader.classList.toggle('calc-side', side);
-  el.reader.classList.toggle('calc-under', !side);
-  el.reader.style.setProperty('--calc', `${Math.round(C.size * 100)}%`);
+  const side = host.clientWidth > host.clientHeight;
+  host.classList.toggle('calc-side', side);
+  host.classList.toggle('calc-under', !side);
+  host.style.setProperty('--calc', `${Math.round(C.size * 100)}%`);
 }
 
 function fitCanvas() {
@@ -342,8 +352,8 @@ function bindHandle() {
   });
   el.handle.addEventListener('pointermove', e => {
     if (e.pointerId !== id) return;
-    const r = el.reader.getBoundingClientRect();
-    const ratio = el.reader.classList.contains('calc-side')
+    const r = host.getBoundingClientRect();
+    const ratio = host.classList.contains('calc-side')
       ? (r.right - e.clientX) / r.width
       : (r.bottom - e.clientY) / r.height;
     C.size = clamp(ratio, 0.25, 0.65);

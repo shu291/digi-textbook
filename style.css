@@ -228,17 +228,6 @@ img { -webkit-user-drag: none; user-select: none; }
 .miss-prev img { max-width: 100%; max-height: 200px; border-radius: 6px; background: #fff; }
 
 /* 判定バー */
-#judgeBar {
-  position: absolute; z-index: 65;
-  left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom) + 118px);
-  max-width: 600px; margin: 0 auto;
-  display: flex; align-items: center; gap: 10px;
-  background: var(--panel); border-radius: 16px; padding: 10px 10px 10px 16px;
-  box-shadow: 0 8px 30px rgba(0, 0, 0, .45);
-}
-#jbHint { flex: 1; font-weight: 700; font-size: 13.5px; }
-.jb-btns { display: flex; align-items: center; gap: 8px; }
-
 /* 全体検索の結果 */
 #searchResults { padding: 4px 0 30px; }
 .search-note { color: var(--sub); font-size: 13px; text-align: center; }
@@ -336,12 +325,10 @@ body.focus-mode #sheetHud, body.focus-mode #rdSearchBar { display: none; }
 .calc-side #stage, .calc-side .rd-bar, .calc-side #rdSearchBar { right: var(--calc); }
 .calc-side #rdSearchBar { right: calc(var(--calc) + 10px); }
 .calc-side #sheetHud { left: calc((100% - var(--calc)) / 2); }
-.calc-side #judgeBar { right: calc(var(--calc) + 12px); }
 .calc-side #focusDock { right: calc(var(--calc) + 12px); }
 .calc-under #stage, .calc-under .rd-bottom { bottom: var(--calc); }
 .calc-under .rd-bottom { padding-bottom: 8px; }
 .calc-under #focusDock { bottom: calc(var(--calc) + 12px); }
-.calc-under #judgeBar { bottom: calc(var(--calc) + 118px); }
 .calc-under .rd-bottom.hidden-bar { visibility: hidden; }
 .calc-side #calcHandle, .calc-under #calcHandle { position: absolute; z-index: 1; touch-action: none; }
 .calc-side #calcHandle { left: -11px; top: 0; bottom: 0; width: 22px; cursor: col-resize; }
@@ -679,7 +666,7 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 
 /* ============ 教科書を開いている画面は、いつも明るく ============
    上下を黒くしない。端末がダークモードでも同じ色にする。 */
-#reader {
+#reader, #review {
   --panel: #fffdf8; --panel2: #f7f3ea; --ink: #24292f; --sub: #6a7180; --line: #ddd5c3;
   --prime: #2c4a85; --prime-ink: #fff; --shadow: 0 4px 18px rgba(40, 40, 60, .16);
   --stage-bg: #ebe7dd; --bar-ink: #24292f;
@@ -709,3 +696,41 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 #reader #focusDock { background: rgba(255, 253, 248, .88); border: 1px solid var(--line); box-shadow: var(--shadow); }
 #reader .dock-btn { color: var(--ink); }
 #reader .dock-btn:active { background: rgba(36, 41, 47, .12); }
+
+/* ============ 復習の画面（囲んだ所だけを映す） ============ */
+#review { position: fixed; inset: 0; z-index: 55; background: var(--stage-bg); }
+#review[hidden] { display: none; }
+.rv-head {
+  position: absolute; left: 0; right: 0; top: 0; height: calc(env(safe-area-inset-top) + 56px);
+  display: flex; align-items: center; gap: 8px;
+  padding: env(safe-area-inset-top) 10px 0; background: var(--panel2); border-bottom: 1px solid var(--line);
+}
+.rv-title { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 14px; }
+#rvMeta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; }
+#rvMain {
+  position: absolute; left: 0; right: 0; top: calc(env(safe-area-inset-top) + 56px);
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+  display: flex; flex-direction: column; overflow: auto; -webkit-overflow-scrolling: touch;
+}
+#rvFoot {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  display: flex; gap: 8px; padding: 8px 10px calc(env(safe-area-inset-bottom) + 10px);
+  background: var(--panel2); border-top: 1px solid var(--line);
+}
+#rvFoot[hidden] { display: none; }
+#rvFoot .btn { flex: 1; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+#rvFoot small { font-size: 11px; font-weight: 500; opacity: .85; }
+.rv-q { margin: auto; width: 100%; padding: 14px; }
+.rv-q img { display: block; width: 100%; max-height: 70vh; object-fit: contain; }
+.rv-full { margin: 0 auto; width: 100%; padding: 10px; }
+.rv-wrap { position: relative; }
+.rv-wrap img { display: block; width: 100%; }
+.rv-box { position: absolute; border: 2.5px solid #d03b3b; border-radius: 4px; }
+.rv-pager { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 14px; padding: 8px; background: var(--stage-bg); font-size: 13px; }
+.rv-pager .btn:disabled { opacity: .35; }
+.rv-empty, .rv-result { margin: auto; padding: 20px; text-align: center; }
+.calc-side .rv-head, .calc-side #rvMain, .calc-side #rvFoot { right: var(--calc); }
+.calc-under #rvFoot { bottom: var(--calc); padding-bottom: 8px; }
+.calc-under #rvMain { bottom: calc(var(--calc) + 74px); }
+.rv-start { display: block; width: 100%; min-height: 52px; margin-bottom: 10px; font-size: 15px; }
+.rv-plan { text-align: center; color: var(--sub); font-size: 13px; margin: 0 0 18px; }

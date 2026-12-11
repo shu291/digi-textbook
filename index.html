@@ -204,15 +204,6 @@
     </button>
   </div>
 
-  <div id="judgeBar" hidden>
-    <span id="jbHint">解き直してみよう</span>
-    <div class="jb-btns">
-      <button class="btn danger" id="jbNg">まちがえた</button>
-      <button class="btn prime" id="jbOk">できた！</button>
-      <button class="icon-btn small" id="jbLater" aria-label="あとで">✕</button>
-    </div>
-  </div>
-
   <!-- 計算スペース -->
   <div id="calcPane" hidden>
     <div id="calcHandle" aria-label="広さを変える"></div>
@@ -241,6 +232,21 @@
     </div>
     <div id="panelBody"></div>
   </aside>
+</section>
+
+<!-- ================= 復習 ================= -->
+<section id="review" hidden>
+  <header class="rv-head">
+    <button class="icon-btn" id="rvClose" aria-label="復習をやめる">✕</button>
+    <div class="rv-title"><b id="rvNo"></b><span id="rvMeta"></span></div>
+    <button class="btn" id="rvCalcBtn">計算</button>
+  </header>
+  <div id="rvMain"></div>
+  <footer id="rvFoot">
+    <button class="btn" id="rvPageBtn">ページ全体を見る</button>
+    <button class="btn danger" id="rvNg"></button>
+    <button class="btn prime" id="rvOk"></button>
+  </footer>
 </section>
 
 <!-- ================= 共通 ================= -->

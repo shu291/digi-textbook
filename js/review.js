@@ -1,0 +1,180 @@
+// 復習の画面: 囲んだ問題の所だけを映して、期限の来たものから1問ずつ出す
+import { Books, Images } from './db.js';
+import { loadCalc, openCalc, closeCalc, isCalcOpen } from './calc.js';
+import { INTERVALS, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
+import { $, escapeHtml, toast } from './util.js';
+
+const R = {
+  queue: [],      // [{note, retry}]
+  total: 0,
+  done: 0, ok: 0,
+  practice: false, // 期限前の練習（できても予定は進まない）
+  pageNo: null,    // 今の問題があるページ
+  count: 0,        // 本の総ページ
+  view: null,      // ページ全体を見ているときのページ番号
+  urls: [],
+  token: 0,
+};
+let el = {};
+
+export function initReview() {
+  el = {
+    root: $('#review'), no: $('#rvNo'), meta: $('#rvMeta'), main: $('#rvMain'),
+    foot: $('#rvFoot'), ok: $('#rvOk'), ng: $('#rvNg'), page: $('#rvPageBtn'), calc: $('#rvCalcBtn'),
+  };
+  $('#rvClose').onclick = closeReview;
+  el.calc.onclick = () => (isCalcOpen() ? closeCalc() : openCalc(el.root));
+  el.page.onclick = () => (R.view == null ? showPage(R.pageNo) : showQuestion());
+  el.ok.onclick = () => answer(true);
+  el.ng.onclick = () => answer(false);
+}
+
+export function openReview(notes, { practice = false } = {}) {
+  if (!notes.length) return;
+  R.queue = notes.map(note => ({ note, retry: false }));
+  R.total = notes.length;
+  R.done = R.ok = 0;
+  R.practice = practice;
+  el.root.hidden = false;
+  next();
+}
+
+function closeReview() {
+  if (el.root.hidden) return;
+  R.token++;
+  closeCalc();
+  el.root.hidden = true;
+  freeUrls();
+  window.dispatchEvent(new CustomEvent('miss-refresh'));
+}
+
+function freeUrls() {
+  for (const u of R.urls) URL.revokeObjectURL(u);
+  R.urls = [];
+}
+
+const dueText = t => {
+  const d = daysUntil(t);
+  return d <= 1 ? 'あした' : `${d}日後`;
+};
+
+// 次の復習がいつになるかを、ボタンに出しておく（忘却曲線の見える化）
+function labelButtons({ note, retry }) {
+  const early = note.dueAt != null && startOfDay(note.dueAt) > today();
+  let ok, ng;
+  if (retry) { ok = 'もう一回の分'; ng = 'もう一度出す'; }
+  else {
+    ok = note.mastered ? '定着ずみ'
+      : early ? `予定はそのまま（${dueText(note.dueAt)}）`
+        : note.step + 1 >= INTERVALS.length ? 'これで定着🎉' : `次は${INTERVALS[note.step + 1]}日後`;
+    ng = 'あした また出る';
+  }
+  el.ok.innerHTML = `できた<small>${ok}</small>`;
+  el.ng.innerHTML = `まちがえた<small>${ng}</small>`;
+}
+
+async function next() {
+  closeCalc();
+  freeUrls();
+  const item = R.queue[0];
+  if (!item) { showResult(); return; }
+  const { note, retry } = item;
+  const token = ++R.token;
+  el.foot.hidden = false;
+  el.calc.hidden = false;
+  el.no.textContent = retry ? 'もう一回' : `${Math.min(R.done + 1, R.total)} / ${R.total}${R.practice ? '（練習）' : ''}`;
+  el.meta.innerHTML = `
+    <span class="mc-dots">${INTERVALS.map((_, i) => `<i class="${i < note.step ? 'on' : ''}"></i>`).join('')}</span>
+    <span>${escapeHtml(note.ref.bookTitle)}</span>
+    ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}`;
+  labelButtons(item);
+  el.main.innerHTML = '';
+
+  const [pageNo, book] = await Promise.all([
+    resolvePage(note.ref.bookId, note.ref.pageUid), Books.get(note.ref.bookId),
+  ]);
+  if (token !== R.token) return;
+  R.pageNo = pageNo;
+  R.count = book?.pageCount || 0;
+
+  // 計算用紙は問題ごとにまっさら（前に解いた跡が残ると答えが見えてしまう）
+  await loadCalc(null);
+  if (token !== R.token) return;
+  openCalc(el.root);
+  await showQuestion();
+}
+
+async function showQuestion() {
+  const token = R.token;
+  const { note } = R.queue[0];
+  R.view = null;
+  el.page.textContent = 'ページ全体を見る';
+  el.page.hidden = !R.pageNo;
+  const url = R.pageNo ? await cropRect(note.ref.bookId, R.pageNo, note.ref.rect, 1600) : '';
+  if (token !== R.token || R.view != null) return;
+  if (!url) {
+    el.main.innerHTML = '<p class="rv-empty">この問題のページが見つかりません（削除されたかも）</p>';
+    return;
+  }
+  R.urls.push(url);
+  el.main.innerHTML = `<div class="rv-q"><img src="${url}" alt="問題"></div>`;
+}
+
+// 答え合わせ用: ページ全体。解答が後ろのページにあるときは前後にめくれる
+async function showPage(pageNo) {
+  const token = R.token;
+  const { note } = R.queue[0];
+  R.view = pageNo;
+  el.page.textContent = '問題にもどる';
+  const rec = await Images.get(note.ref.bookId, pageNo);
+  if (token !== R.token || R.view !== pageNo || !rec?.blob) return;
+  const url = URL.createObjectURL(rec.blob);
+  R.urls.push(url);
+  const [x, y, w, h] = note.ref.rect;
+  const mark = pageNo === R.pageNo
+    ? `<i class="rv-box" style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>` : '';
+  el.main.innerHTML = `
+    <div class="rv-full"><div class="rv-wrap"><img src="${url}" alt="${pageNo}ページ">${mark}</div></div>
+    <div class="rv-pager">
+      <button class="btn" id="rvPrev" ${pageNo <= 1 ? 'disabled' : ''}>◀</button>
+      <span>${pageNo} / ${R.count} ページ</span>
+      <button class="btn" id="rvNext" ${pageNo >= R.count ? 'disabled' : ''}>▶</button>
+    </div>`;
+  $('#rvPrev').onclick = () => showPage(pageNo - 1);
+  $('#rvNext').onclick = () => showPage(pageNo + 1);
+}
+
+let busy = false;
+async function answer(ok) {
+  if (busy || !R.queue.length) return;
+  busy = true;
+  try {
+    const { note, retry } = R.queue.shift();
+    if (!retry) {
+      const early = note.dueAt != null && startOfDay(note.dueAt) > today();
+      await judgeMiss(note, ok);
+      R.done++;
+      if (ok) R.ok++;
+      if (ok) toast(note.mastered ? 'この問題は定着ずみ🎉' : early ? '練習なので予定はそのまま' : `次は ${dueText(note.dueAt)} に出るよ`);
+    }
+    // まちがえた問題は、この回の最後にもう一度（予定は変えない）
+    if (!ok) R.queue.push({ note, retry: true });
+    await next();
+  } finally { busy = false; }
+}
+
+function showResult() {
+  R.token++;
+  el.foot.hidden = true;
+  el.calc.hidden = true;
+  el.no.textContent = 'おわり';
+  el.meta.innerHTML = '';
+  el.main.innerHTML = `
+    <div class="rv-result">
+      <h2>おつかれさま！</h2>
+      <p>${R.total}問中 <b>${R.ok}問</b> できた</p>
+      <p>${R.practice ? '練習おわり' : '次の復習日が来たら、また出てきます'}</p>
+      <button class="btn prime" id="rvBack">もどる</button>
+    </div>`;
+  $('#rvBack').onclick = closeReview;
+}

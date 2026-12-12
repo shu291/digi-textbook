@@ -1655,9 +1655,24 @@ function openNoteCard(n) {
 
   // 手書き（座標は「紙の幅」を1とした割合。大きさを変えても形がそのまま拡大縮小される）
   let cur = null, penSeen = false;
+  let rc = null; // 書いている間は位置を測り直さない（重くなるので）
   const norm = e => {
-    const r = cv.getBoundingClientRect();
+    const r = rc || (rc = cv.getBoundingClientRect());
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width];
+  };
+  // 新しく伸びた分だけ描き足す（毎回ぜんぶ描き直すと、早く書いたときに追いつかない）
+  const ink = (pts, final = false) => {
+    const W = cv.width, n = pts.length;
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#20242b';
+    ctx.lineWidth = Math.max(1.6 * dpr, W * 0.007);
+    const mid = (a, b) => [(a[0] + b[0]) / 2 * W, (a[1] + b[1]) / 2 * W];
+    ctx.beginPath();
+    if (n === 1) { ctx.moveTo(pts[0][0] * W, pts[0][1] * W); ctx.lineTo(pts[0][0] * W + 0.1, pts[0][1] * W); }
+    else if (final) { const m = mid(pts[n - 2], pts[n - 1]); ctx.moveTo(m[0], m[1]); ctx.lineTo(pts[n - 1][0] * W, pts[n - 1][1] * W); }
+    else if (n === 2) { const m = mid(pts[0], pts[1]); ctx.moveTo(pts[0][0] * W, pts[0][1] * W); ctx.lineTo(m[0], m[1]); }
+    else { const a = mid(pts[n - 3], pts[n - 2]), b = mid(pts[n - 2], pts[n - 1]); ctx.moveTo(a[0], a[1]); ctx.quadraticCurveTo(pts[n - 2][0] * W, pts[n - 2][1] * W, b[0], b[1]); }
+    ctx.stroke();
   };
   // 消しゴム: 道具の消しゴム（ペンは二回トントンで切り替えた消しゴム）でなぞった線を消す
   const erasing = pt => drawState.tool === 'eraser' || (pt === 'pen' && drawState.tool === 'hand' && R.pencil === 'eraser');
@@ -1675,22 +1690,23 @@ function openNoteCard(n) {
     if (cur || erase) return;
     e.preventDefault();
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
+    rc = null;
     if (erasing(e.pointerType)) { erase = e.pointerId; eraseAt(e); return; }
     cur = { id: e.pointerId, pts: [norm(e)] };
     n.strokes.push(cur);
-    paint();
+    ink(cur.pts);
   });
   cv.addEventListener('pointermove', e => {
     if (erase && e.pointerId === erase) { eraseAt(e); return; }
     if (!cur || e.pointerId !== cur.id) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-    for (const ev of evs.length ? evs : [e]) cur.pts.push(norm(ev));
-    paint();
+    for (const ev of evs.length ? evs : [e]) { cur.pts.push(norm(ev)); ink(cur.pts); }
   });
   const end = e => {
     if (erase && e.pointerId === erase) { erase = false; saveNotesSoon(); if (R.eraserOnce) toggleEraser(); return; }
     if (!cur || e.pointerId !== cur.id) return;
     const done = cur;
+    if (done.pts.length > 1) ink(done.pts, true);
     delete done.id; cur = null;
     // ぐしゃぐしゃ塗りで消す（ページの書きこみと同じ）
     const k = cv.getBoundingClientRect().width;

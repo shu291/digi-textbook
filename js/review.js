@@ -14,6 +14,10 @@ const R = {
   view: null,      // ページ全体を見ているときのページ番号
   urls: [],
   token: 0,
+  t0: 0,           // この問題を出した時刻
+  solveMs: null,   // 解くのにかかった時間（答えを見に行く／答える瞬間に確定）
+  times: [],       // [{title, sec, ok}] この回の記録
+  tick: null,
 };
 let el = {};
 
@@ -24,7 +28,10 @@ export function initReview() {
   };
   $('#rvClose').onclick = closeReview;
   el.calc.onclick = () => (isCalcOpen() ? closeCalc() : openCalc(el.root));
-  el.page.onclick = () => (R.view == null ? showPage(R.pageNo) : showQuestion());
+  el.page.onclick = () => {
+    if (R.view == null) { freezeTimer(); showPage(R.pageNo); } else showQuestion();
+  };
+  el.timer = $('#rvTimer');
   el.ok.onclick = () => answer(true);
   el.ng.onclick = () => answer(false);
   initZoom();
@@ -86,6 +93,7 @@ export function openReview(notes, { practice = false } = {}) {
   R.queue = notes.map(note => ({ note, retry: false }));
   R.total = notes.length;
   R.done = R.ok = 0;
+  R.times = [];
   R.practice = practice;
   el.root.hidden = false;
   next();
@@ -94,6 +102,7 @@ export function openReview(notes, { practice = false } = {}) {
 function closeReview() {
   if (el.root.hidden) return;
   R.token++;
+  stopTimer();
   closeCalc();
   el.root.hidden = true;
   freeUrls();
@@ -132,6 +141,7 @@ async function next() {
   if (!item) { showResult(); return; }
   const { note, retry } = item;
   const token = ++R.token;
+  startTimer();
   el.foot.hidden = false;
   el.calc.hidden = false;
   el.no.textContent = retry ? 'もう一回' : `${Math.min(R.done + 1, R.total)} / ${R.total}${R.practice ? '（練習）' : ''}`;
@@ -198,15 +208,49 @@ async function showPage(pageNo) {
   $('#rvNext').onclick = () => showPage(pageNo + 1);
 }
 
+// ---- 解く時間の計測 ----
+const fmtClock = ms => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+export const fmtSec = s => (s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 60 ? `${s % 60}秒` : ''}`);
+
+function startTimer() {
+  clearInterval(R.tick);
+  R.t0 = Date.now();
+  R.solveMs = null;
+  el.timer.hidden = false;
+  el.timer.classList.remove('frozen');
+  el.timer.textContent = '0:00';
+  R.tick = setInterval(() => { el.timer.textContent = fmtClock(Date.now() - R.t0); }, 250);
+}
+// 答えを見に行った／答えた瞬間で止める（答え合わせの時間は含めない）
+function freezeTimer() {
+  if (R.solveMs != null) return;
+  R.solveMs = Date.now() - R.t0;
+  clearInterval(R.tick);
+  el.timer.textContent = fmtClock(R.solveMs);
+  el.timer.classList.add('frozen');
+}
+function stopTimer() { clearInterval(R.tick); }
+
+function timeSummary() {
+  if (!R.times.length) return '';
+  const avg = Math.round(R.times.reduce((a, t) => a + t.sec, 0) / R.times.length);
+  const slow = [...R.times].sort((a, b) => b.sec - a.sec).slice(0, 3);
+  return `<p>1問あたり 平均 <b>${fmtSec(avg)}</b></p>
+    <p class="rv-slow"><small>時間がかかった順<br>${slow.map(t => `${escapeHtml(t.title)}　${fmtSec(t.sec)}${t.ok ? '' : '（まちがい）'}`).join('<br>')}</small></p>`;
+}
+
 let busy = false;
 async function answer(ok) {
   if (busy || !R.queue.length) return;
   busy = true;
   try {
     const { note, retry } = R.queue.shift();
+    const sec = Math.max(1, Math.round((R.solveMs ?? (Date.now() - R.t0)) / 1000));
+    freezeTimer();
     if (!retry) {
       const early = note.dueAt != null && startOfDay(note.dueAt) > today();
-      await judgeMiss(note, ok);
+      await judgeMiss(note, ok, sec);
+      R.times.push({ title: note.ref.bookTitle, sec, ok });
       R.done++;
       if (ok) R.ok++;
       if (ok) toast(note.mastered ? 'この問題は定着ずみ🎉' : early ? '練習なので予定はそのまま' : `次は ${dueText(note.dueAt)} に出るよ`);
@@ -219,6 +263,8 @@ async function answer(ok) {
 
 function showResult() {
   R.token++;
+  stopTimer();
+  el.timer.hidden = true;
   el.foot.hidden = true;
   el.calc.hidden = true;
   el.no.textContent = 'おわり';
@@ -227,6 +273,7 @@ function showResult() {
     <div class="rv-result">
       <h2>おつかれさま！</h2>
       <p>${R.total}問中 <b>${R.ok}問</b> できた</p>
+      ${timeSummary()}
       <p>${R.practice ? '練習おわり' : '次の復習日が来たら、また出てきます'}</p>
       <button class="btn prime" id="rvBack">もどる</button>
     </div>`;

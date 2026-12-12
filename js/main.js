@@ -3,7 +3,7 @@ import { openDb, Books, Pages, Images, Strokes, Prefs } from './db.js';
 import { importPdf, appendPdf, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
 import { queueOcr, cancelOcr, dropOcr, resumeOcr, isOcrQueued, ocrJob, searchAll, ocrStatus } from './ocr.js';
 import { initReader, openBook } from './reader.js';
-import { initReview, openReview } from './review.js';
+import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, noteCropUrl,
@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.35'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.36'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -138,6 +138,8 @@ const dueLabel = n => {
 
 let missSubject = null; // 復習で見ている教科（'all' はぜんぶ）
 
+const lastSec = n => [...(n.history || [])].reverse().find(h => h.sec)?.sec || 0;
+
 async function renderMissView() {
   const wrap = $('#missView');
   let all = [];
@@ -182,6 +184,7 @@ async function renderMissView() {
         <span class="mc-meta">
           <span class="mc-dots">${INTERVALS.map((_, i) => `<i class="${i < n.step ? 'on' : ''}"></i>`).join('')}</span>
           ${n.cause && n.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(n.cause)}</span>` : ''}
+          ${lastSec(n) ? `<span class="mc-tag">前回 ${fmtSec(lastSec(n))}</span>` : ''}
           <span class="mc-due">${dueLabel(n)}</span>
         </span>
       </span>

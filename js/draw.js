@@ -2,7 +2,7 @@
 // 座標は全て「ページに対する割合 (0..1)」で保存する。画像の解像度が変わってもズレない。
 import { Strokes } from './db.js';
 import { uid, debounce } from './util.js';
-import { scribbleHits } from './gesture.js';
+import { scribbleHits, looksLikeScribble } from './gesture.js';
 
 export const PEN_COLORS = ['#20242b', '#d03b3b', '#2a6bd6'];
 export const MARKER_COLORS = ['#f2cf3a', '#7ec3f0', '#f0a0c5'];
@@ -188,6 +188,7 @@ export const isMidStroke = () => !!live;
 function scrub(s, screenW) {
   const k = screenW * (cur.h / cur.w);
   const px = x => x.pts.map(([a, b]) => [a * screenW, b * k]);
+  if (!looksLikeScribble(px(s))) return false; // 普通の字は、ここで終わり（ほかの線を調べない）
   const before = cur.list.filter(x => x !== s);
   const pens = before.filter(x => x.tool === 'pen');
   const hits = scribbleHits(px(s), pens.map(px)).map(i => pens[i]);
@@ -300,7 +301,13 @@ async function persist() {
   if (clean.length) await Strokes.put({ bookId, pageNo, list: clean });
   else await Strokes.del(bookId, pageNo);
 }
-const saveSoon = debounce(persist, 400);
+// 保存は少し間をあけて、手が止まって落ち着いてから（書いた直後の次の1画を邪魔しない）。
+// アプリを閉じる・別のアプリに切り替えるときは、すぐ保存する。
+const saveSoon = debounce(() => {
+  if (window.requestIdleCallback) requestIdleCallback(() => persist(), { timeout: 1500 }); else persist();
+}, 1200);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') persist(); });
+addEventListener('pagehide', () => persist());
 export async function saveNow() { await persist(); }
 
 // ---- 赤シート ----

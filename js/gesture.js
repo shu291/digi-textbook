@@ -67,8 +67,8 @@ function segDist(p, a, b) {
 }
 
 // pts がぐしゃぐしゃ塗りなら、others のうち消すものの番号を返す（そうでなければ空）
-export function scribbleHits(pts, others) {
-  if (pts.length < 8 || !others.length) return [];
+function scribbleBox(pts) {
+  if (pts.length < 8) return null;
   const mx = pts.reduce((s, p) => s + p[0], 0) / pts.length;
   const my = pts.reduce((s, p) => s + p[1], 0) / pts.length;
   let xx = 0, yy = 0, xy = 0;
@@ -82,8 +82,21 @@ export function scribbleHits(pts, others) {
   const diag = Math.hypot(box[1] - box[0], box[3] - box[2]);
   let len = 0;
   for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
-  if (diag < 18 || len < diag * MIN_DENSE || Math.max(countTurns(us), countTurns(vs)) < MIN_TURNS) return [];
+  if (diag < 18 || len < diag * MIN_DENSE || Math.max(countTurns(us), countTurns(vs)) < MIN_TURNS) return null;
 
+  return { turn, box };
+}
+
+// ぐしゃぐしゃ塗りの形か（軽い判定。普通の字はここで落ちるので、重い当たり判定に進まない）
+export function looksLikeScribble(pts) {
+  return !!scribbleBox(pts);
+}
+
+export function scribbleHits(pts, others) {
+  if (!others.length) return [];
+  const sb = scribbleBox(pts);
+  if (!sb) return [];
+  const { turn, box } = sb;
   const inBox = p => {
     const [u, v] = turn(p);
     return u >= box[0] - 4 && u <= box[1] + 4 && v >= box[2] - 4 && v <= box[3] + 4;

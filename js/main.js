@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.34'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.35'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -136,10 +136,13 @@ const dueLabel = n => {
   return d < 0 ? `${-d}日おくれ` : d === 0 ? 'きょう' : d === 1 ? 'あした' : `${d}日後`;
 };
 
+let missSubject = null; // 復習で見ている教科（'all' はぜんぶ）
+
 async function renderMissView() {
   const wrap = $('#missView');
   let all = [];
   try { all = await bookMissNotes(); } catch { /* DBなし */ }
+  const everyDue = all.filter(n => !n.mastered && startOfDay(n.dueAt) <= today()).length; // バッジは教科に関係なく全部の数
   if (!all.length) {
     wrap.innerHTML = `
       <div class="shelf-empty">
@@ -150,6 +153,16 @@ async function renderMissView() {
     updateMissBadge(0);
     return;
   }
+  // 教科ごとに切り替える（本の教科から決める）
+  missSubject ??= await Prefs.get('missSubject', 'all');
+  const bookSubj = new Map((await Books.all()).map(b => [b.id, subjectOf(b.subject)]));
+  const subjOf = n => bookSubj.get(n.ref.bookId)?.id ?? 'sonota';
+  const usedSj = SUBJECTS.map(s => ({ ...s, n: all.filter(n => subjOf(n) === s.id).length })).filter(s => s.n);
+  if (!usedSj.some(s => s.id === missSubject)) missSubject = 'all';
+  const sjBar = `<div class="sj-bar">${[{ id: 'all', name: 'すべて', color: 'var(--prime)', n: all.length }, ...usedSj].map(s =>
+    `<button class="sj ${s.id === missSubject ? 'active' : ''}" data-id="${s.id}" style="--sc:${s.color}">${s.name}<small>${s.n}</small></button>`).join('')}</div>`;
+  if (missSubject !== 'all') all = all.filter(n => subjOf(n) === missSubject);
+
   const t = today();
   const due = [], later = [], done = [];
   for (const n of all) {
@@ -181,6 +194,7 @@ async function renderMissView() {
     : waiting ? `<button class="btn rv-start" id="rvStart">先に練習する（${waiting}問・予定は進まない）</button>` : '';
 
   wrap.innerHTML = `
+    ${sjBar}
     ${start}
     <p class="rv-plan">あした ${within(1)}問 ・ 7日以内 ${within(7)}問 ・ 定着 ${done.length}問<br>
       <small>忘れかける頃に出題：1→3→7→16→35日後。まちがえると段が戻って、あしたまた出ます</small></p>
@@ -197,9 +211,16 @@ async function renderMissView() {
       if (note) openReview([note], { practice: !due.includes(note) });
     };
   });
+  $$('.sj', wrap).forEach(btn => {
+    btn.onclick = () => {
+      missSubject = btn.dataset.id;
+      Prefs.set('missSubject', missSubject);
+      renderMissView();
+    };
+  });
   const startBtn = $('#rvStart');
   if (startBtn) startBtn.onclick = () => openReview(due.length ? due : later, { practice: !due.length });
-  updateMissBadge(due.length);
+  updateMissBadge(everyDue);
   // サムネは非同期で流し込む（教科書の画像からその場で切り抜き）
   for (const n of all) {
     const img = wrap.querySelector(`.miss-card[data-id="${n.id}"] img`);

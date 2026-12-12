@@ -347,6 +347,15 @@ function zoomAt(sx, sy, newScale, animate = false) {
   applyView();
 }
 
+// ピンチを終えたとき、ページの幅が画面の幅にほぼ合っていたらぴったりに吸い付ける。
+// 大きく拡大している（幅の1.08倍より上）ときは、操作をそのまま優先する。
+function snapToPageWidth() {
+  const fit = R.stageW / R.curBox.w; // 幅ぴったりになる倍率
+  const s = R.view.scale;
+  if (fit <= 1.03 || fit > 6) return;
+  if (s >= fit * 0.85 && s <= fit * 1.08) zoomAt(R.stageW / 2, R.stageH / 2, fit, true);
+}
+
 // stage 座標 → ページ正規化座標 (0..1)。ページ外は null
 function toPageNorm(e) {
   const rect = el.stage.getBoundingClientRect();
@@ -527,6 +536,7 @@ function bindGestures() {
     if (gesture.type === 'pinch') {
       if (pointers.size < 2) {
         if (R.view.scale < 1.05) resetView(true);
+        else snapToPageWidth();
         gesture = null;
       }
       return;

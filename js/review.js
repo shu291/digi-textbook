@@ -1,8 +1,8 @@
 // 復習の画面: 囲んだ問題の所だけを映して、期限の来たものから1問ずつ出す
 import { Books, Images } from './db.js';
 import { loadCalc, openCalc, closeCalc, isCalcOpen } from './calc.js';
-import { INTERVALS, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
-import { $, escapeHtml, toast } from './util.js';
+import { INTERVALS, deleteMissNote, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
+import { $, escapeHtml, toast, confirmDlg } from './util.js';
 
 const R = {
   queue: [],      // [{note, retry}]
@@ -32,6 +32,8 @@ export function initReview() {
     if (R.view == null) { freezeTimer(); showPage(R.pageNo); } else showQuestion();
   };
   el.timer = $('#rvTimer');
+  el.del = $('#rvDel');
+  el.del.onclick = removeCurrent;
   el.ok.onclick = () => answer(true);
   el.ng.onclick = () => answer(false);
   initZoom();
@@ -144,6 +146,7 @@ async function next() {
   startTimer();
   el.foot.hidden = false;
   el.calc.hidden = false;
+  el.del.hidden = false;
   el.no.textContent = retry ? 'もう一回' : `${Math.min(R.done + 1, R.total)} / ${R.total}${R.practice ? '（練習）' : ''}`;
   el.meta.innerHTML = `
     <span class="mc-dots">${INTERVALS.map((_, i) => `<i class="${i < note.step ? 'on' : ''}"></i>`).join('')}</span>
@@ -239,6 +242,23 @@ function timeSummary() {
     <p class="rv-slow"><small>時間がかかった順<br>${slow.map(t => `${escapeHtml(t.title)}　${fmtSec(t.sec)}${t.ok ? '' : '（まちがい）'}`).join('<br>')}</small></p>`;
 }
 
+// この問題を復習から消す（もう出題しない）
+async function removeCurrent() {
+  if (busy || !R.queue.length) return;
+  const { note } = R.queue[0];
+  const ok = await confirmDlg('この問題を復習から消す？<br><small>復習の予定もなくなります（教科書のページは消えません）</small>', { ok: '消す', danger: true });
+  if (!ok || busy || R.queue[0]?.note.id !== note.id) return;
+  busy = true;
+  try {
+    await deleteMissNote(note.id);
+    if (!R.queue[0].retry) R.total = Math.max(R.done, R.total - 1); // まだ解いていない問題が1つ減る
+    R.queue = R.queue.filter(q => q.note.id !== note.id);
+    window.dispatchEvent(new CustomEvent('miss-refresh'));
+    toast('復習から消しました');
+    await next();
+  } finally { busy = false; }
+}
+
 let busy = false;
 async function answer(ok) {
   if (busy || !R.queue.length) return;
@@ -267,6 +287,7 @@ function showResult() {
   el.timer.hidden = true;
   el.foot.hidden = true;
   el.calc.hidden = true;
+  el.del.hidden = true;
   el.no.textContent = 'おわり';
   el.meta.innerHTML = '';
   el.main.innerHTML = `

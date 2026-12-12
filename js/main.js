@@ -6,7 +6,7 @@ import { initReader, openBook } from './reader.js';
 import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
 import {
-  bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, noteCropUrl,
+  bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, deleteMissNote, noteCropUrl,
   INTERVALS, daysUntil, today, startOfDay,
 } from './misslink.js';
 import {
@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.36'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.37'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -177,6 +177,7 @@ async function renderMissView() {
   done.sort((a, b) => b.createdAt - a.createdAt);
 
   const card = n => `
+    <div class="miss-row">
     <button class="miss-card ${n.mastered ? 'done' : ''}" data-id="${n.id}">
       <span class="mc-img"><img alt=""></span>
       <span class="mc-body">
@@ -188,7 +189,11 @@ async function renderMissView() {
           <span class="mc-due">${dueLabel(n)}</span>
         </span>
       </span>
-    </button>`;
+    </button>
+    <button class="miss-del" data-del="${n.id}" aria-label="この復習をけす">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+    </button>
+    </div>`;
 
   const waiting = later.length;
   const within = d => later.filter(n => daysUntil(n.dueAt) <= d).length;
@@ -212,6 +217,17 @@ async function renderMissView() {
     c.onclick = () => {
       const note = all.find(n => n.id === c.dataset.id);
       if (note) openReview([note], { practice: !due.includes(note) });
+    };
+  });
+  $$('.miss-del', wrap).forEach(b => {
+    b.onclick = async e => {
+      e.stopPropagation();
+      const note = all.find(n => n.id === b.dataset.del);
+      const ok = await confirmDlg('この問題を復習から消す？<br><small>復習の予定もなくなります（教科書のページは消えません）</small>', { ok: '消す', danger: true });
+      if (!ok || !note) return;
+      await deleteMissNote(note.id);
+      window.dispatchEvent(new CustomEvent('miss-refresh'));
+      toast('復習から消しました');
     };
   });
   $$('.sj', wrap).forEach(btn => {

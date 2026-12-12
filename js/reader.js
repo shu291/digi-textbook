@@ -419,6 +419,9 @@ function bindGestures() {
 
   const stage = el.stage;
   stage.addEventListener('contextmenu', e => e.preventDefault());
+  // iPad の「スクリブル」（Pencilの手書き→文字）や長おしメニューに、書き出しを横取りされないようにする。
+  // 計算スペースが書きやすいのは、これをしているから。
+  stage.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
 
   stage.addEventListener('pointerdown', e => {
     if (R.animating) return;
@@ -501,6 +504,7 @@ function bindGestures() {
     }
 
     if (gesture.type === 'draw') {
+      if (e.pointerId !== gesture.id) return; // 手のひらの動きを、書いている線に混ぜない
       penTap.move(e);
       let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       if (!evs.length) evs = [e]; // 対応外ブラウザや合成イベントでは空になる
@@ -610,6 +614,8 @@ function bindGestures() {
   stage.addEventListener('pointerup', finish);
   stage.addEventListener('pointercancel', e => {
     pointers.delete(e.pointerId);
+    // iPadは手のひらの触れをキャンセルとして送ってくる。それで書いているペンの線まで消さない
+    if (gesture?.id != null && e.pointerId !== gesture.id) return;
     if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); }
     if (gesture?.type === 'missrect') updateMissSel(null);
     if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, true);
@@ -1623,6 +1629,8 @@ function openNoteCard(n) {
   card.style.top = (pos.y + 18 + n.h < rect.height - 8 ? pos.y + 18 : Math.max(8, pos.y - 18 - n.h)) + 'px';
 
   const cv = card.querySelector('.nc-canvas');
+  cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); // スクリブルに横取りされない
+  cv.addEventListener('contextmenu', e => e.preventDefault());
   const ctx = cv.getContext('2d');
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const paint = () => {
@@ -1686,7 +1694,7 @@ function openNoteCard(n) {
   let erase = false;
   cv.addEventListener('pointerdown', e => {
     if (e.pointerType === 'pen') penSeen = true;
-    if (e.pointerType === 'touch' && penSeen) return; // Pencilで書いているときの手のひらは無視
+    if (e.pointerType === 'touch' && (penSeen || (drawState.penSeen && !drawState.fingerDraw))) return; // Pencilで書いているときの手のひらは無視
     if (cur || erase) return;
     e.preventDefault();
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }

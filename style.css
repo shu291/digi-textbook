@@ -796,3 +796,7 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 }
 .miss-del:active { background: var(--accent); color: #fff; }
 #rvDel[hidden] { display: none; }
+
+/* ページを入れる場所 */
+.ins-pos { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 15px; }
+.ins-pos input { width: 76px; font-size: 18px; padding: 8px; text-align: center; border: 1.5px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); -webkit-user-select: text; user-select: text; }

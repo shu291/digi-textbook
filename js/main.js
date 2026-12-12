@@ -1,6 +1,6 @@
 // 本棚・PDF取り込み・全体検索・設定・バックアップ・OCR進捗バー
 import { openDb, Books, Pages, Images, Strokes, Prefs } from './db.js';
-import { importPdf, appendPdf, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
+import { importPdf, appendPdf, insertAppended, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
 import { queueOcr, cancelOcr, dropOcr, resumeOcr, isOcrQueued, ocrJob, searchAll, ocrStatus } from './ocr.js';
 import { initReader, openBook } from './reader.js';
 import { initReview, openReview, fmtSec } from './review.js';
@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.37'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.38'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -553,8 +553,10 @@ function confirmAppend(book, file) {
       <button class="btn ghost" id="appRotL">⟲ 左に90°</button>
       <button class="btn ghost" id="appRotR">⟳ 右に90°</button>
     </div>
-    <p class="modal-msg" style="margin-top:12px">「${escapeHtml(book.title)}」（いま ${book.pageCount}ページ）の後ろに
-      <b>${escapeHtml(file.name)}</b>（${fmtBytes(file.size)}）のページをつなげます。<br>
+    <p class="modal-msg" style="margin-top:12px">「${escapeHtml(book.title)}」（いま ${book.pageCount}ページ）に
+      <b>${escapeHtml(file.name)}</b>（${fmtBytes(file.size)}）のページを入れます。<br>
+      <span class="ins-pos"><input type="number" id="appAfter" inputmode="numeric" min="0" max="${book.pageCount}" value="${book.pageCount}"> ページの<b>次</b>に入れる</span><br>
+      <small>最後に入れるなら ${book.pageCount}、いちばん最初なら 0。いま見ているページの次に入れたいときは、そのページ番号を。</small><br>
       <small>プレビューの向きが本と違うときは、上のボタンで合わせてから追加してね。<br>書き込み・しおり・目次はそのまま残ります</small></p>
     <div class="modal-btns">
       <button class="btn ghost" data-x>キャンセル</button>
@@ -584,6 +586,9 @@ function confirmAppend(book, file) {
     closed = true;
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     const quarterTurns = (((deg / 90) % 4) + 4) % 4;
+    const oldN = book.pageCount;
+    const afterRaw = parseInt(box.querySelector('#appAfter')?.value, 10);
+    const after = Number.isFinite(afterRaw) ? Math.min(oldN, Math.max(0, afterRaw)) : oldN;
     let cancelled = false;
     box.innerHTML = `
       <h3 class="modal-title">追加中…</h3>
@@ -605,10 +610,28 @@ function confirmAppend(book, file) {
         },
         isCancelled: () => cancelled,
       });
+      if (res && after < oldN) {
+        // 末尾に付けたページを、指定の場所へ差しこむ（後ろのページを押し下げるので少し時間がかかる）
+        box.innerHTML = `
+          <h3 class="modal-title">${after}ページの次に入れています…</h3>
+          <p class="imp-status" id="appStatus">ページを並べ直しています</p>
+          <progress id="appProg" class="wide-prog" max="1" value="0"></progress>
+          <p class="modal-note">閉じずに、そのままお待ちください</p>`;
+        await insertAppended(book, { oldN, count: res.added, after }, {
+          onProgress: (done, total) => {
+            const prog = box.querySelector('#appProg');
+            const st = box.querySelector('#appStatus');
+            if (prog) { prog.max = total; prog.value = done; }
+            if (st) st.textContent = `${done} / ${total}`;
+          },
+        });
+      }
       closeModal();
       if (res) {
         await renderShelf();
-        toast(`${res.added}ページ追加 → 全${res.pageCount}ページになりました`);
+        toast(after < oldN
+          ? `${after + 1}〜${after + res.added}ページ目に入れました（全${res.pageCount}ページ）`
+          : `${res.added}ページ追加 → 全${res.pageCount}ページになりました`);
         if (res.textPages < res.added / 2) {
           const doOcr = await confirmDlg(
             `追加したページには文字データがありません。<br>検索も使うなら<b>文字認識（OCR）</b>をどうぞ。<br><small>足りないページだけ認識します（読みながらでも裏で進みます）</small>`,

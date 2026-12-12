@@ -785,3 +785,14 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .rv-timer.frozen { color: var(--sub); }
 .rv-timer[hidden] { display: none; }
 .rv-slow { line-height: 1.7; }
+
+/* 復習の削除 */
+.miss-row { position: relative; }
+.miss-row .miss-card { margin-bottom: 10px; padding-right: 52px; }
+.miss-del {
+  position: absolute; right: 8px; top: 8px; width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; color: var(--sub);
+  background: var(--panel2); border: 1px solid var(--line);
+}
+.miss-del:active { background: var(--accent); color: #fff; }
+#rvDel[hidden] { display: none; }

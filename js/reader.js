@@ -36,6 +36,7 @@ const R = {
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
   notes: new Map(),       // pageNo -> [{id,x,y,text,color}]（付箋）
   noteArm: false,         // 付箋を貼る場所を選んでいる
+  eraserOnce: false,      // トントンで消しゴムにしたとき: 1回消して指を離したらペンにもどす
   pageLock: false,        // ページ固定（スワイプ・タップ・キーでめくれない）
 };
 
@@ -170,6 +171,7 @@ export function closeReader() {
 
 // ============================================================ レイアウト
 function relayout() {
+  stageRect = null;
   R.stageW = el.stage.clientWidth;
   R.stageH = el.stage.clientHeight;
   resetView(false);
@@ -380,8 +382,9 @@ function snapToPageWidth() {
 }
 
 // stage 座標 → ページ正規化座標 (0..1)。ページ外は null
+let stageRect = null; // 書いている間は位置を毎回測り直さない（重くなるので）
 function toPageNorm(e) {
-  const rect = el.stage.getBoundingClientRect();
+  const rect = stageRect || (stageRect = el.stage.getBoundingClientRect());
   const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
   const v = R.view;
   const cx = (sx - v.tx) / v.scale, cy = (sy - v.ty) / v.scale;
@@ -420,6 +423,7 @@ function bindGestures() {
   stage.addEventListener('pointerdown', e => {
     if (R.animating) return;
     try { stage.setPointerCapture(e.pointerId); } catch { /* 合成イベント等では失敗しても続行 */ }
+    stageRect = null;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
     if (e.pointerType === 'pen') {
@@ -457,7 +461,7 @@ function bindGestures() {
       const mark = draw.undoMark();
       if (pt && draw.beginStroke(pt.x, pt.y, quick ? R.pencil : drawState.tool)) {
         penTap.down(e, mark);
-        gesture = { type: 'draw', id: e.pointerId, pen: e.pointerType === 'pen' };
+        gesture = { type: 'draw', id: e.pointerId, pen: e.pointerType === 'pen', erase: (quick ? R.pencil : drawState.tool) === 'eraser' };
       } else {
         gesture = {
           type: 'press', id: e.pointerId,
@@ -570,6 +574,7 @@ function bindGestures() {
         if (!edgeTurn(e)) toggleEraser();
       } else {
         draw.endStroke(false, screenPageWidth());
+        if (gesture.erase && R.eraserOnce) toggleEraser(); // 消しゴムは1回で、指を離したらペンにもどる
       }
       gesture = null;
       return;
@@ -804,15 +809,18 @@ let lastDrawTool = 'pen';
 function toggleEraser() {
   if (drawState.tool === 'hand') { // 道具を開いていないときは Pencil の中身だけ切り替える
     R.pencil = R.pencil === 'eraser' ? 'pen' : 'eraser';
-    toast(R.pencil === 'eraser' ? '消しゴム' : 'ペン');
+    R.eraserOnce = R.pencil === 'eraser';
+    toast(R.pencil === 'eraser' ? '消しゴム（1回消すとペンにもどる）' : 'ペン');
     return;
   }
   const next = drawState.tool === 'eraser' ? lastDrawTool : 'eraser';
   setTool(next);
+  R.eraserOnce = next === 'eraser';
   toast({ pen: 'ペン', marker: 'マーカー', memo: '暗記マーカー', eraser: '消しゴム' }[next]);
 }
 
 function setTool(tool) {
+  R.eraserOnce = false;
   drawState.tool = tool;
   if (['pen', 'marker', 'memo'].includes(tool)) lastDrawTool = tool;
   if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); }
@@ -1680,7 +1688,7 @@ function openNoteCard(n) {
     paint();
   });
   const end = e => {
-    if (erase && e.pointerId === erase) { erase = false; saveNotesSoon(); return; }
+    if (erase && e.pointerId === erase) { erase = false; saveNotesSoon(); if (R.eraserOnce) toggleEraser(); return; }
     if (!cur || e.pointerId !== cur.id) return;
     const done = cur;
     delete done.id; cur = null;

@@ -27,6 +27,58 @@ export function initReview() {
   el.page.onclick = () => (R.view == null ? showPage(R.pageNo) : showQuestion());
   el.ok.onclick = () => answer(true);
   el.ng.onclick = () => answer(false);
+  initZoom();
+}
+
+// ---- 復習の画面のズーム: 2本指でひろげる／ダブルタップで拡大・もどす。拡大中は指でスクロール ----
+let Z = 1;
+function applyZoom() {
+  el.main.querySelectorAll('.rv-q, .rv-full').forEach(b => {
+    b.style.width = (Z * 100) + '%';
+    b.classList.toggle('zoomed', Z > 1.01);
+  });
+}
+// 倍率を変えて、(cx, cy)（画面上の点）の下にある場所を動かさない
+function zoomTo(nz, cx, cy) {
+  const m = el.main, r = m.getBoundingClientRect();
+  const px = cx - r.left, py = cy - r.top;
+  const fx = (m.scrollLeft + px) / m.scrollWidth, fy = (m.scrollTop + py) / m.scrollHeight;
+  Z = Math.min(5, Math.max(1, nz));
+  applyZoom();
+  m.scrollLeft = fx * m.scrollWidth - px;
+  m.scrollTop = fy * m.scrollHeight - py;
+}
+function resetZoom() { Z = 1; }
+function initZoom() {
+  const m = el.main;
+  let pinch = null, lastTap = null;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  m.addEventListener('touchstart', e => {
+    if (e.touches.length === 2) pinch = { d0: dist(e.touches), z0: Z };
+  }, { passive: true });
+  m.addEventListener('touchmove', e => {
+    if (e.touches.length === 2 && pinch) {
+      e.preventDefault(); // 2本指はブラウザのスクロールに取られないようにする
+      const t = e.touches;
+      zoomTo(pinch.z0 * dist(t) / pinch.d0, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+    }
+  }, { passive: false });
+  m.addEventListener('touchend', e => {
+    if (e.touches.length < 2) pinch = null;
+    if (e.touches.length === 0 && e.changedTouches.length === 1 && !e.target.closest('button')) {
+      const t = e.changedTouches[0], now = Date.now();
+      if (lastTap && now - lastTap.t < 300 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 30) {
+        zoomTo(Z > 1.01 ? 1 : 2.5, t.clientX, t.clientY);
+        lastTap = null;
+      } else lastTap = { t: now, x: t.clientX, y: t.clientY };
+    }
+  }, { passive: true });
+  // Mac: トラックパッドのピンチ
+  m.addEventListener('wheel', e => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    zoomTo(Z * Math.exp(-e.deltaY * 0.012), e.clientX, e.clientY);
+  }, { passive: false });
 }
 
 export function openReview(notes, { practice = false } = {}) {
@@ -117,6 +169,7 @@ async function showQuestion() {
     return;
   }
   R.urls.push(url);
+  resetZoom();
   el.main.innerHTML = `<div class="rv-q"><img src="${url}" alt="問題"></div>`;
 }
 
@@ -130,6 +183,7 @@ async function showPage(pageNo) {
   if (token !== R.token || R.view !== pageNo || !rec?.blob) return;
   const url = URL.createObjectURL(rec.blob);
   R.urls.push(url);
+  resetZoom();
   const [x, y, w, h] = note.ref.rect;
   const mark = pageNo === R.pageNo
     ? `<i class="rv-box" style="left:${x * 100}%;top:${y * 100}%;width:${w * 100}%;height:${h * 100}%"></i>` : '';

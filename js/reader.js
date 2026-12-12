@@ -34,6 +34,8 @@ const R = {
   pencil: 'pen',          // 道具を開いていないときの Apple Pencil（'pen' | 'eraser'）
   missMode: false,        // ✗ミス登録モード（ドラッグで範囲を囲む）
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
+  notes: new Map(),       // pageNo -> [{id,x,y,text,color}]（付箋）
+  noteArm: false,         // 付箋を貼る場所を選んでいる
   pageLock: false,        // ページ固定（スワイプ・タップ・キーでめくれない）
 };
 
@@ -123,6 +125,7 @@ export async function openBook(bookId, pageNo) {
 
   await loadMissNotes();
   await loadCalc(bookId);
+  await loadNotes(bookId);
   setPageLock(false, true);
   relayout();
   await gotoPage(R.pageNo, { instant: true });
@@ -146,6 +149,7 @@ export function closeReader() {
   R.open = false;
   R.book = null;
   R.missByPage.clear();
+  closeNoteCard(); setNoteArm(false); R.notes.clear();
   const oldUrls = [...R.urls.values(), ...R.thumbUrls.values()];
   R.urls.clear();
   R.thumbUrls.clear();
@@ -245,6 +249,7 @@ async function setSlot(slot, pageNo, isCurrent) {
     draw.drawStatic(ctx, list, slot.canvas.width, slot.canvas.height, drawState.sheetMode);
   }
   renderMissMarks(slot);
+  renderNotes(slot);
 }
 
 // ============================================================ ページ移動
@@ -317,6 +322,7 @@ function saveLastPage() {
 function applyView() {
   const { scale, tx, ty } = R.view;
   el.zoomWrap.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+  el.zoomWrap.style.setProperty('--inv', String(1 / scale)); // 付箋は拡大しても同じ大きさ
   settleRaster();
 }
 
@@ -426,6 +432,12 @@ function bindGestures() {
       }
     }
 
+    if (pointers.size === 1 && noteOpenId) {
+      // 付箋（またはそのメニュー）が開いているとき、ほかの所をさわると小さくなる。そのタップは書きこみにしない
+      const h = noteAt(e);
+      closeNoteCard();
+      if (!h || h.id === noteLastId) return;
+    }
     if (pointers.size === 1) {
       // ✗ミス登録モード: ドラッグで範囲を囲む
       if (R.missMode) {
@@ -437,8 +449,9 @@ function bindGestures() {
         }
       }
       // 道具を開いていなくても、Apple Pencil はそのまま書ける
-      const quick = e.pointerType === 'pen' && drawState.tool === 'hand' && !drawState.sheetMode && !R.missMode;
-      const wantsDraw = quick || (draw.isDrawingTool() &&
+      const onNote = R.noteArm || !!noteAt(e);
+      const quick = !onNote && e.pointerType === 'pen' && drawState.tool === 'hand' && !drawState.sheetMode && !R.missMode;
+      const wantsDraw = quick || (!onNote && draw.isDrawingTool() &&
         (e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && drawState.fingerDraw)));
       const pt = wantsDraw ? toPageNorm(e) : null;
       const mark = draw.undoMark();
@@ -451,6 +464,12 @@ function bindGestures() {
           x0: e.clientX, y0: e.clientY, t0: Date.now(),
           moved: false, view0: { ...R.view }, rowDx: 0,
         };
+        // 小さな付箋の長おし → 色・もどす・はがす
+        const nh = !R.noteArm && noteAt(e);
+        if (nh) {
+          const g = gesture;
+          g.noteTimer = setTimeout(() => { if (gesture === g && !g.moved) { g.long = true; openNoteMenu(nh); } }, 450);
+        }
       }
     } else if (pointers.size === 2 && !(gesture?.type === 'draw' && gesture.pen)) { // 書いている間の手のひらは無視
       if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); } // 誤タッチ: 描きかけ破棄
@@ -581,6 +600,14 @@ function bindGestures() {
   });
 
   function handleTap(e) {
+    // 付箋: 貼る場所を選んでいるとき / 付箋そのもののタップ
+    if (R.noteArm) {
+      const p = toPageNorm(e);
+      if (p) { addNote(p.x, p.y); }
+      return;
+    }
+    const hit = noteAt(e);
+    if (hit) { openNoteCard(hit); return; }
     // 赤シート: 塗った場所のタップで開閉
     if (drawState.sheetMode) {
       const pt = toPageNorm(e);
@@ -709,6 +736,7 @@ function bindUi() {
   $('#dockShow').onclick = () => showUi(true);
   el.sheetBtn.onclick = () => setSheet(!drawState.sheetMode);
   el.missBtn.onclick = () => setMissMode(!R.missMode);
+  $('#noteBtn').onclick = () => setNoteArm(!R.noteArm);
   el.penDrawerBtn.onclick = () => setPenDrawer(true);
   el.penCloseBtn.onclick = () => setPenDrawer(false);
   el.lockBtn.onclick = () => setPageLock(!R.pageLock);
@@ -1408,4 +1436,235 @@ async function openReaderMenu() {
       <div class="modal-btns"><button class="btn prime" data-x>OK</button></div>`)
       .querySelector('[data-x]').onclick = closeModal;
   };
+}
+
+
+// ============================================================ 付箋
+// ページの好きな場所に小さな付箋を貼り、タップすると無地のメモ用紙がパッと開いて手書きできる。
+// 保存先は prefs の `notes:<本のid>`（ページ番号 → 付箋の配列）。
+const NOTE_COLORS = ['#ffe36e', '#9fe3a1', '#9fd0ff', '#ffb3c1'];
+const NOTE_ASPECT = 0.75; // 付箋の縦÷横
+const noteKey = id => `notes:${id}`;
+let noteSaveTimer = null;
+let noteOpenId = null;
+
+async function loadNotes(bookId) {
+  R.notes.clear();
+  const obj = await Prefs.get(noteKey(bookId), {});
+  for (const [pg, list] of Object.entries(obj || {})) if (list?.length) R.notes.set(+pg, list);
+}
+
+function saveNotesSoon() {
+  const bookId = R.book?.id;
+  if (!bookId) return;
+  clearTimeout(noteSaveTimer);
+  noteSaveTimer = setTimeout(() => {
+    const obj = {};
+    for (const [pg, list] of R.notes) if (list.length) obj[pg] = list;
+    Prefs.set(noteKey(bookId), obj);
+  }, 400);
+}
+
+function renderNotes(slot) {
+  slot.box.querySelectorAll('.sticky').forEach(n => n.remove());
+  for (const n of R.notes.get(slot.pageNo) || []) {
+    const d = document.createElement('div');
+    d.className = 'sticky' + (n.strokes?.length ? ' has' : '');
+    d.style.left = (n.x * 100) + '%';
+    d.style.top = (n.y * 100) + '%';
+    d.style.setProperty('--sc', n.color);
+    d.dataset.id = n.id;
+    slot.box.appendChild(d);
+  }
+}
+
+// タップした場所にある付箋（画面上 約26px 以内）
+function noteAt(e) {
+  const list = R.notes.get(R.pageNo);
+  if (!list?.length || R.missMode || drawState.sheetMode) return null;
+  const rect = el.stage.getBoundingClientRect();
+  const v = R.view, b = R.curBox;
+  const px = e.clientX - rect.left, py = e.clientY - rect.top;
+  let best = null, bd = 28;
+  for (const n of list) {
+    const sx = v.tx + (b.left + n.x * b.w) * v.scale;
+    const sy = v.ty + (b.top + n.y * b.h) * v.scale;
+    const d = Math.hypot(px - sx, py - sy);
+    if (d < bd) { bd = d; best = n; }
+  }
+  return best;
+}
+
+function setNoteArm(on) {
+  R.noteArm = on;
+  $('#noteBtn')?.classList.toggle('active', on);
+  if (on) { closeNoteCard(); toast('付箋を貼りたい場所をタップ'); }
+}
+
+function addNote(x, y) {
+  const n = { id: 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), x, y, text: '', color: NOTE_COLORS[0], strokes: [] };
+  const list = R.notes.get(R.pageNo) || [];
+  list.push(n);
+  R.notes.set(R.pageNo, list);
+  setNoteArm(false);
+  renderNotes(R.slots[1]);
+  saveNotesSoon();
+  openNoteCard(n);
+}
+
+let noteLastId = null;
+function closeNoteCard() {
+  $('#noteCard')?.remove();
+  $('#noteMenu')?.remove();
+  noteLastId = noteOpenId;
+  noteOpenId = null;
+}
+
+// 付箋の近くの画面上の位置
+function noteScreenPos(n) {
+  const v = R.view, b = R.curBox;
+  return { x: v.tx + (b.left + n.x * b.w) * v.scale, y: v.ty + (b.top + n.y * b.h) * v.scale };
+}
+
+// 長おしで出るメニュー: 色 / もどす / はがす
+function openNoteMenu(n) {
+  closeNoteCard();
+  noteOpenId = n.id;
+  n.strokes ||= [];
+  const m = document.createElement('div');
+  m.id = 'noteMenu';
+  m.innerHTML = `
+    <div class="nm-colors">${NOTE_COLORS.map(c => `<button class="nc-chip${c === n.color ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="色"></button>`).join('')}</div>
+    <button class="nm-btn" data-a="undo">書いたものを1つもどす</button>
+    <button class="nm-btn danger" data-a="del">この付箋をはがす</button>`;
+  el.reader.appendChild(m);
+  const rect = el.reader.getBoundingClientRect();
+  const pos = noteScreenPos(n);
+  const mw = 210;
+  m.style.width = mw + 'px';
+  m.style.left = clamp(pos.x - mw / 2, 8, rect.width - mw - 8) + 'px';
+  m.style.top = (pos.y + 22 + 150 < rect.height ? pos.y + 22 : Math.max(8, pos.y - 22 - 150)) + 'px';
+  m.addEventListener('pointerdown', ev => ev.stopPropagation());
+  m.querySelectorAll('.nc-chip').forEach(btn => btn.onclick = () => {
+    n.color = btn.dataset.c;
+    m.querySelectorAll('.nc-chip').forEach(x => x.classList.toggle('on', x === btn));
+    renderNotes(R.slots[1]);
+    saveNotesSoon();
+  });
+  m.querySelector('[data-a="undo"]').onclick = () => {
+    n.strokes.pop();
+    renderNotes(R.slots[1]);
+    saveNotesSoon();
+    toast('1つもどしました');
+  };
+  m.querySelector('[data-a="del"]').onclick = () => {
+    if (n.strokes.length && !confirm('この付箋に書いたものを消して、はがす？')) return;
+    const list = (R.notes.get(R.pageNo) || []).filter(x => x.id !== n.id);
+    if (list.length) R.notes.set(R.pageNo, list); else R.notes.delete(R.pageNo);
+    closeNoteCard();
+    renderNotes(R.slots[1]);
+    saveNotesSoon();
+  };
+}
+
+// タップで開く無地のメモ用紙。手書きできる。右下の角をドラッグで大きさを変える。
+// ほかの所（教科書）をさわると小さな付箋にもどる。
+function openNoteCard(n) {
+  closeNoteCard();
+  noteOpenId = n.id;
+  n.strokes ||= [];
+  const card = document.createElement('div');
+  card.id = 'noteCard';
+  card.innerHTML = '<canvas class="nc-canvas"></canvas><div class="nc-grip" aria-label="大きさを変える"></div>';
+  card.style.setProperty('--sc', n.color);
+  el.reader.appendChild(card);
+
+  const rect = el.reader.getBoundingClientRect();
+  const maxW = Math.min(760, rect.width - 16), maxH = Math.min(760, rect.height - 130);
+  n.w = clamp(n.w || 320, 140, maxW);
+  n.h = clamp(n.h || 240, 100, maxH);
+  const pos = noteScreenPos(n);
+  card.style.left = clamp(pos.x - n.w / 2, 8, rect.width - n.w - 8) + 'px';
+  card.style.top = (pos.y + 18 + n.h < rect.height - 8 ? pos.y + 18 : Math.max(8, pos.y - 18 - n.h)) + 'px';
+
+  const cv = card.querySelector('.nc-canvas');
+  const ctx = cv.getContext('2d');
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const paint = () => {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.lineCap = ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#20242b';
+    const W = cv.width;
+    ctx.lineWidth = Math.max(1.6 * dpr, W * 0.007);
+    for (const st of n.strokes) {
+      const pts = st.pts;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0] * W, pts[0][1] * W);
+      if (pts.length === 1) ctx.lineTo(pts[0][0] * W + 0.1, pts[0][1] * W);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.quadraticCurveTo(pts[i - 1][0] * W, pts[i - 1][1] * W, (pts[i - 1][0] + pts[i][0]) / 2 * W, (pts[i - 1][1] + pts[i][1]) / 2 * W);
+      }
+      ctx.stroke();
+    }
+  };
+  const layout = () => {
+    card.style.width = n.w + 'px';
+    card.style.height = n.h + 'px';
+    cv.width = Math.round(n.w * dpr); cv.height = Math.round(n.h * dpr);
+    paint();
+  };
+  layout();
+  const refreshMark = () => {
+    R.slots[1].box.querySelector(`.sticky[data-id="${n.id}"]`)?.classList.toggle('has', n.strokes.length > 0);
+  };
+
+  // 手書き（座標は「紙の幅」を1とした割合。大きさを変えても形がそのまま拡大縮小される）
+  let cur = null, penSeen = false;
+  const norm = e => {
+    const r = cv.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width];
+  };
+  cv.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'pen') penSeen = true;
+    if (e.pointerType === 'touch' && penSeen) return; // Pencilで書いているときの手のひらは無視
+    if (cur) return;
+    e.preventDefault();
+    try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
+    cur = { id: e.pointerId, pts: [norm(e)] };
+    n.strokes.push(cur);
+    paint();
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!cur || e.pointerId !== cur.id) return;
+    const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
+    for (const ev of evs.length ? evs : [e]) cur.pts.push(norm(ev));
+    paint();
+  });
+  const end = e => {
+    if (!cur || e.pointerId !== cur.id) return;
+    delete cur.id; cur = null;
+    refreshMark(); saveNotesSoon();
+  };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+
+  // 右下の角をドラッグして大きさを変える
+  const grip = card.querySelector('.nc-grip');
+  let rs = null;
+  grip.addEventListener('pointerdown', e => {
+    e.preventDefault(); e.stopPropagation();
+    try { grip.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
+    rs = { id: e.pointerId, x: e.clientX, y: e.clientY, w: n.w, h: n.h };
+  });
+  grip.addEventListener('pointermove', e => {
+    if (!rs || e.pointerId !== rs.id) return;
+    const left = card.getBoundingClientRect().left - rect.left, top = card.getBoundingClientRect().top - rect.top;
+    n.w = clamp(rs.w + e.clientX - rs.x, 140, Math.min(760, rect.width - left - 8));
+    n.h = clamp(rs.h + e.clientY - rs.y, 100, Math.min(760, rect.height - top - 8));
+    layout();
+  });
+  const rend = e => { if (rs && e.pointerId === rs.id) { rs = null; saveNotesSoon(); } };
+  grip.addEventListener('pointerup', rend);
+  grip.addEventListener('pointercancel', rend);
+  card.addEventListener('pointerdown', ev => ev.stopPropagation());
 }

@@ -78,6 +78,7 @@ export const Books = {
     await dbDelByBook('pages', id);
     await dbDelByBook('strokes', id);
     await dbDel('prefs', `calc:${id}`);
+    await dbDel('prefs', `notes:${id}`);
     await dbDel('books', id);
   },
 };

@@ -79,9 +79,9 @@ export async function addMissFromBook(book, pageUid, rect, cause) {
 }
 
 // できた／まちがえた（ミスノートの answer() と同じ規則）
-export async function judgeMiss(note, ok) {
+export async function judgeMiss(note, ok, sec = null) {
   note.history = note.history || [];
-  note.history.push({ at: Date.now(), ok });
+  note.history.push(sec == null ? { at: Date.now(), ok } : { at: Date.now(), ok, sec });
   // 期限より前に「できた」しても段は進めない（間隔をあけて思い出せたときだけ進む）
   const early = note.dueAt != null && startOfDay(note.dueAt) > today();
   if (ok && (early || note.mastered)) {

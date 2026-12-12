@@ -777,3 +777,11 @@ html, body, button, .ma-btn, .tool-btn, .icon-btn, .btn, #reader, #review {
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+
+.sj-bar { display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 12px; -webkit-overflow-scrolling: touch; }
+
+/* 復習の時間計測 */
+.rv-timer { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 17px; padding: 4px 10px; border-radius: 999px; background: var(--panel); border: 1.5px solid var(--line); }
+.rv-timer.frozen { color: var(--sub); }
+.rv-timer[hidden] { display: none; }
+.rv-slow { line-height: 1.7; }

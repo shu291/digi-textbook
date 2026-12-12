@@ -254,10 +254,12 @@ async function gotoPage(n, { instant = false } = {}) {
   draw.clearPage();
   R.pageNo = n;
   R.open = true;
-  resetView(false);
   setRowBase();
   await setSlot(R.slots[1], n, true);
   updateCurBox();
+  // 拡大したまま隣のページへ: 倍率と位置はそのまま（ページの大きさが違えば範囲内に収める）
+  clampView();
+  applyView();
   setSlot(R.slots[0], n - 1, false);
   setSlot(R.slots[2], n + 1, false);
   updateHud();
@@ -269,6 +271,7 @@ function flipTo(dir) { // dir: +1 / -1
   if (R.animating) return;
   const target = R.pageNo + dir;
   if (target < 1 || target > R.total) { setRowBase(0, true); return; }
+  if (R.view.scale > 1.01) { gotoPage(target, { instant: true }); return; } // 拡大中は横スライドなしで切り替え
   R.animating = true;
   setRowBase(-dir * R.stageW, true);
   const done = async () => {
@@ -290,7 +293,6 @@ function edgeTurn(e) {
   const dir = rx < EDGE ? -1 : rx > 1 - EDGE ? 1 : 0;
   if (!dir) return false;
   lastEdgeTurn = Date.now();
-  if (R.view.scale > 1.01) resetView(false);
   flipTo(dir);
   return true;
 }

@@ -771,3 +771,9 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 .nm-btn.danger { color: var(--accent); }
 
 .sticky.lift { transform: translate(-50%, -50%) scale(calc(var(--inv, 1) * 1.35)); box-shadow: 0 8px 18px rgba(0, 0, 0, .4); transition: transform .12s; }
+
+/* 長おしで文字が選択されて「コピー／調べる」が出るのを防ぐ（入力欄だけは選べる） */
+html, body, button, .ma-btn, .tool-btn, .icon-btn, .btn, #reader, #review {
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+}
+input, textarea, [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }

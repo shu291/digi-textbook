@@ -280,6 +280,21 @@ function flipTo(dir) { // dir: +1 / -1
   setTimeout(() => { if (R.animating) done(); }, 350); // transitionend 保険
 }
 
+// 画面の左右の端（幅の16%）でのダブルタップ=ページ送り。中央のダブルタップ=ペン⇄消しゴムと区別する
+const EDGE = 0.16;
+let lastEdgeTurn = 0;
+function edgeTurn(e) {
+  if (R.missMode || drawState.sheetMode || e.pointerType === 'mouse') return false;
+  const rect = el.stage.getBoundingClientRect();
+  const rx = (e.clientX - rect.left) / rect.width;
+  const dir = rx < EDGE ? -1 : rx > 1 - EDGE ? 1 : 0;
+  if (!dir) return false;
+  lastEdgeTurn = Date.now();
+  if (R.view.scale > 1.01) resetView(false);
+  flipTo(dir);
+  return true;
+}
+
 const nextPage = () => flipTo(1);
 const prevPage = () => flipTo(-1);
 
@@ -526,7 +541,7 @@ function bindGestures() {
       if (tap) {
         draw.endStroke(true);
         draw.rollback(tap.mark);
-        toggleEraser();
+        if (!edgeTurn(e)) toggleEraser();
       } else {
         draw.endStroke(false, screenPageWidth());
       }
@@ -588,8 +603,13 @@ function bindGestures() {
 
     // 画面端タップでページ送り（等倍・手のひらツールのとき）
     if (R.view.scale <= 1.01 && drawState.tool === 'hand') {
-      if (rx < 0.16) { prevPage(); return; }
-      if (rx > 0.84) { nextPage(); return; }
+      if (rx < EDGE || rx > 1 - EDGE) {
+        // 端のダブルタップは、1回めでめくったあとの2回めを無視（2ページ飛ばさない）
+        if (Date.now() - lastEdgeTurn < 450) return;
+        lastEdgeTurn = Date.now();
+        flipTo(rx < EDGE ? -1 : 1);
+        return;
+      }
     }
 
     // 中央: ダブルタップ=ペン⇄消しゴム（マウスは拡大） / シングル=バー表示切替
@@ -598,6 +618,7 @@ function bindGestures() {
     if (lastTap && now - lastTap.t < 300 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 40) {
       clearTimeout(tapTimer);
       lastTap = null;
+      if (edgeTurn(e)) return;
       if (e.pointerType !== 'mouse' && !drawState.sheetMode && !R.missMode) { toggleEraser(); return; }
       if (R.view.scale > 1.01) resetView(true);
       else zoomAt(sx, sy, 2.6, true);

@@ -31,6 +31,7 @@ const R = {
   animating: false,
   open: false,
   reorder: null, // 並べ替えモード: { picked: pageNo|null }
+  pencil: 'pen',          // 道具を開いていないときの Apple Pencil（'pen' | 'eraser'）
   missMode: false,        // ✗ミス登録モード（ドラッグで範囲を囲む）
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
   pageLock: false,        // ページ固定（スワイプ・タップ・キーでめくれない）
@@ -389,7 +390,15 @@ function bindGestures() {
     try { stage.setPointerCapture(e.pointerId); } catch { /* 合成イベント等では失敗しても続行 */ }
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, type: e.pointerType });
 
-    if (e.pointerType === 'pen') penDetected();
+    if (e.pointerType === 'pen') {
+      penDetected();
+      // 先に触れていた手のひらは無視して、ペンを優先する
+      if (pointers.size > 1) {
+        if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, false);
+        gesture = null;
+        for (const id of [...pointers.keys()]) if (id !== e.pointerId) pointers.delete(id);
+      }
+    }
 
     if (pointers.size === 1) {
       // ✗ミス登録モード: ドラッグで範囲を囲む
@@ -401,13 +410,15 @@ function bindGestures() {
           return;
         }
       }
-      const wantsDraw = draw.isDrawingTool() &&
-        (e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && drawState.fingerDraw));
+      // 道具を開いていなくても、Apple Pencil はそのまま書ける
+      const quick = e.pointerType === 'pen' && drawState.tool === 'hand' && !drawState.sheetMode && !R.missMode;
+      const wantsDraw = quick || (draw.isDrawingTool() &&
+        (e.pointerType === 'pen' || e.pointerType === 'mouse' || (e.pointerType === 'touch' && drawState.fingerDraw)));
       const pt = wantsDraw ? toPageNorm(e) : null;
       const mark = draw.undoMark();
-      if (pt && draw.beginStroke(pt.x, pt.y)) {
+      if (pt && draw.beginStroke(pt.x, pt.y, quick ? R.pencil : drawState.tool)) {
         penTap.down(e, mark);
-        gesture = { type: 'draw', id: e.pointerId };
+        gesture = { type: 'draw', id: e.pointerId, pen: e.pointerType === 'pen' };
       } else {
         gesture = {
           type: 'press', id: e.pointerId,
@@ -415,7 +426,7 @@ function bindGestures() {
           moved: false, view0: { ...R.view }, rowDx: 0,
         };
       }
-    } else if (pointers.size === 2) {
+    } else if (pointers.size === 2 && !(gesture?.type === 'draw' && gesture.pen)) { // 書いている間の手のひらは無視
       if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); } // 誤タッチ: 描きかけ破棄
       if (gesture?.type === 'missrect') updateMissSel(null);
       if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, false);
@@ -571,12 +582,13 @@ function bindGestures() {
       if (rx > 0.84) { nextPage(); return; }
     }
 
-    // 中央: ダブルタップ=ズーム / シングル=バー表示切替
+    // 中央: ダブルタップ=ペン⇄消しゴム（マウスは拡大） / シングル=バー表示切替
     const now = Date.now();
     const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
     if (lastTap && now - lastTap.t < 300 && Math.hypot(sx - lastTap.x, sy - lastTap.y) < 40) {
       clearTimeout(tapTimer);
       lastTap = null;
+      if (e.pointerType !== 'mouse' && !drawState.sheetMode && !R.missMode) { toggleEraser(); return; }
       if (R.view.scale > 1.01) resetView(true);
       else zoomAt(sx, sy, 2.6, true);
       return;
@@ -714,8 +726,13 @@ function updateSheetHud() {
 // ---- ツール ----
 let lastDrawTool = 'pen';
 
-// ペン先トントン: 消しゴム ⇄ 直前に使っていたペン類
+// トントン（指かペン先で2回）: 消しゴム ⇄ 直前に使っていたペン類
 function toggleEraser() {
+  if (drawState.tool === 'hand') { // 道具を開いていないときは Pencil の中身だけ切り替える
+    R.pencil = R.pencil === 'eraser' ? 'pen' : 'eraser';
+    toast(R.pencil === 'eraser' ? '消しゴム' : 'ペン');
+    return;
+  }
   const next = drawState.tool === 'eraser' ? lastDrawTool : 'eraser';
   setTool(next);
   toast({ pen: 'ペン', marker: 'マーカー', memo: '暗記マーカー', eraser: '消しゴム' }[next]);
@@ -1346,7 +1363,9 @@ async function openReaderMenu() {
       <h3 class="modal-title">つかいかた</h3>
       <ul class="help-list">
         <li><b>ページをめくる</b>：左右にスワイプ／画面の端をタップ</li>
-        <li><b>拡大</b>：2本指でピンチ／ダブルタップ</li>
+        <li><b>拡大</b>：2本指でピンチ</li>
+        <li><b>ペン⇄消しゴム</b>：指かペン先で2回トントン</li>
+        <li><b>Apple Pencil</b>：道具を開かなくてもそのまま書ける</li>
         <li><b>書き込む</b>：下のツールバーからペンやマーカーを選ぶ</li>
         <li><b>暗記マーカー</b>（緑）で答えを塗る → <b>赤シート</b>ボタンで隠す → タップでめくれる</li>
         <li><b>検索</b>：虫めがねボタン。スキャンした本は先に「文字認識」を実行してね</li>

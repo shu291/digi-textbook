@@ -240,6 +240,7 @@ function bindPaper() {
   const fingers = new Map();
   let pen = null; // 描いている指/ペン: { id, stroke }
   const penTap = createPenTap();
+  const fingerTap = createPenTap(); // 書かない指（ずらす指）の2回タップ
 
   // iPad の「スクリブル」や長押しメニューに横取りされないようにする
   cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
@@ -252,7 +253,7 @@ function bindPaper() {
 
   cv.addEventListener('pointerdown', e => {
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベントでは失敗する */ }
-    if (e.pointerType === 'pen') onPen();
+    if (e.pointerType === 'pen') { onPen(); fingerTap.cancel(); }
     const draws = e.pointerType !== 'touch' || drawState.fingerDraw;
 
     if (draws && !pen && !(e.pointerType === 'touch' && fingers.size)) {
@@ -277,6 +278,7 @@ function bindPaper() {
       redraw();
     }
     fingers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (fingers.size === 1) fingerTap.down(e); else fingerTap.cancel();
   });
 
   cv.addEventListener('pointermove', e => {
@@ -301,6 +303,7 @@ function bindPaper() {
     }
     const f = fingers.get(e.pointerId);
     if (!f) return;
+    fingerTap.move(e);
     // 1本指はずらすだけ。2本指は指の間の広さで拡大縮小しながらずらす
     const r = cv.getBoundingClientRect();
     const grip = () => {
@@ -320,7 +323,10 @@ function bindPaper() {
   });
 
   const end = e => {
-    fingers.delete(e.pointerId);
+    if (fingers.delete(e.pointerId)) {
+      if (e.type !== 'pointerup') fingerTap.cancel();
+      else if (fingerTap.up()) { C.eraser = !C.eraser; toast(C.eraser ? '消しゴム' : 'ペン'); }
+    }
     if (pen && e.pointerId === pen.id) {
       const tap = e.type === 'pointerup' ? penTap.up() : (penTap.cancel(), null);
       if (tap) { // ペン先トントン: 付いた点や消えた線を戻して、消しゴムを切り替える

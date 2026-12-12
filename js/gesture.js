@@ -5,6 +5,7 @@ const TAP_MS = 250;     // これより短く離せばタップ
 const TAP_MOVE = 6;     // タップ中に動いていい距離
 const GAP_MS = 350;     // 1回目を離してから2回目をつけるまで
 const GAP_DIST = 12;    // 2回のタップの間の距離（「：」などを誤認しないよう小さめ）
+const FINGER = { move: 12, dist: 30 }; // 指はぶれるので少し広め
 
 // Safari には Pencil 本体のダブルタップが届かないので、ペン先の2回タップで代わりにする
 export function createPenTap() {
@@ -12,7 +13,7 @@ export function createPenTap() {
   let prev = null;  // 直前のタップ
   return {
     down(e, mark) {
-      start = { x: e.clientX, y: e.clientY, t: Date.now(), far: 0, mark, pen: e.pointerType === 'pen' };
+      start = { x: e.clientX, y: e.clientY, t: Date.now(), far: 0, mark, type: e.pointerType };
     },
     move(e) {
       if (start) start.far = Math.max(start.far, Math.hypot(e.clientX - start.x, e.clientY - start.y));
@@ -21,13 +22,15 @@ export function createPenTap() {
     up() {
       const s = start;
       start = null;
-      if (!s || !s.pen || Date.now() - s.t > TAP_MS || s.far > TAP_MOVE) { prev = null; return null; }
-      if (prev && s.t - prev.end < GAP_MS && Math.hypot(s.x - prev.x, s.y - prev.y) < GAP_DIST) {
+      const touch = s?.type === 'touch';
+      if (!s || s.type === 'mouse' || Date.now() - s.t > TAP_MS || s.far > (touch ? FINGER.move : TAP_MOVE)) { prev = null; return null; }
+      if (prev && prev.type === s.type && s.t - prev.end < GAP_MS &&
+          Math.hypot(s.x - prev.x, s.y - prev.y) < (touch ? FINGER.dist : GAP_DIST)) {
         const { mark } = prev;
         prev = null;
         return { mark };
       }
-      prev = { x: s.x, y: s.y, end: Date.now(), mark: s.mark };
+      prev = { type: s.type, x: s.x, y: s.y, end: Date.now(), mark: s.mark };
       return null;
     },
     cancel() { start = prev = null; },

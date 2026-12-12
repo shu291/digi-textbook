@@ -746,3 +746,10 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 
 /* 版の番号（更新できたかを見分ける用） */
 #appVer { order: 9; margin-left: auto; align-self: center; font-size: 11px; color: var(--sub); padding: 8px 4px; }
+
+/* 本棚の教科切り替え */
+#subjectBar { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 14px; }
+#subjectBar[hidden], #subjectBar:has(+ #bookGrid[hidden]) { display: none; }
+.sj { flex: none; padding: 7px 14px; border-radius: 999px; border: 1.5px solid var(--sc); font-size: 13.5px; font-weight: 700; }
+.sj small { margin-left: 6px; opacity: .7; }
+.sj.active { background: var(--sc); color: #fff; }

@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.18'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.19'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -209,6 +209,27 @@ async function renderMissView() {
 }
 
 // ============================================================ 本棚
+let shelfSubject = null; // 本棚で見ている教科（'all' はぜんぶ）
+
+// 教科ごとに切り替えるボタン。本がある教科だけ出す
+function renderSubjectBar(books) {
+  const bar = $('#subjectBar');
+  const used = SUBJECTS.map(s => ({ ...s, n: books.filter(b => subjectOf(b.subject).id === s.id).length }))
+    .filter(s => s.n);
+  if (!used.some(s => s.id === shelfSubject)) shelfSubject = 'all';
+  bar.hidden = !books.length;
+  bar.innerHTML = [{ id: 'all', name: 'すべて', color: 'var(--prime)', n: books.length }, ...used].map(s =>
+    `<button class="sj ${s.id === shelfSubject ? 'active' : ''}" data-id="${s.id}" style="--sc:${s.color}">${s.name}<small>${s.n}</small></button>`
+  ).join('');
+  $$('.sj', bar).forEach(btn => {
+    btn.onclick = () => {
+      shelfSubject = btn.dataset.id;
+      Prefs.set('shelfSubject', shelfSubject);
+      renderShelf();
+    };
+  });
+}
+
 async function renderShelf() {
   const grid = $('#bookGrid');
   const books = (await Books.all()).sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0));
@@ -216,6 +237,9 @@ async function renderShelf() {
   for (const [id, u] of [...coverUrls]) {
     if (!books.find(b => b.id === id)) { URL.revokeObjectURL(u); coverUrls.delete(id); }
   }
+
+  shelfSubject ??= await Prefs.get('shelfSubject', 'all');
+  renderSubjectBar(books);
 
   if (!books.length) {
     grid.innerHTML = `
@@ -232,7 +256,8 @@ async function renderShelf() {
     return;
   }
 
-  grid.innerHTML = books.map(b => {
+  const shown = shelfSubject === 'all' ? books : books.filter(b => subjectOf(b.subject).id === shelfSubject);
+  grid.innerHTML = shown.map(b => {
     const sub = subjectOf(b.subject);
     return `
     <article class="book-card" data-id="${b.id}" style="--sc:${sub.color}">
@@ -251,7 +276,7 @@ async function renderShelf() {
     </article>`;
   }).join('');
 
-  for (const b of books) {
+  for (const b of shown) {
     const img = $(`.book-card[data-id="${b.id}"] img`);
     if (img && b.cover) {
       if (!coverUrls.has(b.id)) coverUrls.set(b.id, URL.createObjectURL(b.cover));

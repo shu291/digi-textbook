@@ -17,7 +17,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.23'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.24'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -930,6 +930,7 @@ async function exportBackup() {
       title: b.title, subject: b.subject, pageCount: b.pageCount,
       toc: b.toc, bookmarks: b.bookmarks, lastPage: b.lastPage,
       strokes: strokes.map(s => ({ pageNo: s.pageNo, list: s.list })),
+      notes: await Prefs.get(`notes:${b.id}`, {}),
       texts: pages.filter(p => p.text).map(p => ({ pageNo: p.pageNo, text: p.text, textSource: p.textSource })),
     });
   }
@@ -964,6 +965,7 @@ async function importBackup(file) {
       const p = await Pages.get(match.id, t.pageNo);
       if (p && !p.text) { p.text = t.text; p.textSource = t.textSource || 'ocr'; await Pages.put(p); }
     }
+    if (bb.notes && Object.keys(bb.notes).length) await Prefs.set(`notes:${match.id}`, bb.notes);
     if (bb.toc?.length) match.toc = bb.toc;
     if (bb.bookmarks?.length) match.bookmarks = bb.bookmarks;
     if (bb.lastPage) match.lastPage = bb.lastPage;

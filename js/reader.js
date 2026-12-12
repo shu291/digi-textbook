@@ -501,6 +501,7 @@ function bindGestures() {
     }
 
     if (gesture.type === 'draw') {
+      if (e.pointerId !== gesture.id) return; // 手のひらの動きを、書いている線に混ぜない
       penTap.move(e);
       let evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
       if (!evs.length) evs = [e]; // 対応外ブラウザや合成イベントでは空になる
@@ -1686,7 +1687,7 @@ function openNoteCard(n) {
   let erase = false;
   cv.addEventListener('pointerdown', e => {
     if (e.pointerType === 'pen') penSeen = true;
-    if (e.pointerType === 'touch' && penSeen) return; // Pencilで書いているときの手のひらは無視
+    if (e.pointerType === 'touch' && (penSeen || (drawState.penSeen && !drawState.fingerDraw))) return; // Pencilで書いているときの手のひらは無視
     if (cur || erase) return;
     e.preventDefault();
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }

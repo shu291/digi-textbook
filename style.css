@@ -1,5 +1,6 @@
 /* ============ じぶん教科書 ============ */
 :root {
+  color-scheme: light;
   --bg: #f3efe6;
   --panel: #fffdf8;
   --panel2: #f7f3ea;
@@ -16,21 +17,6 @@
   --bar-ink: #f2f3f7;
   --stage-bg: #202329;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #12151b;
-    --panel: #1b202a;
-    --panel2: #161a22;
-    --ink: #e8eaf0;
-    --sub: #98a0ad;
-    --line: #2a3140;
-    --prime: #5d7fc4;
-    --prime-ink: #0d1220;
-    --shadow: 0 4px 18px rgba(0, 0, 0, .45);
-    --stage-bg: #0d0f13;
-  }
-}
-
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }

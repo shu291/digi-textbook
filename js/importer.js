@@ -1,5 +1,5 @@
 // PDF 取り込み: pdf.js で各ページを画像化して IndexedDB に保存する
-import { Books, Pages, Images, Strokes, dbDelByBook, dbDel, dbGet, dbPut, dbKeysByBook } from './db.js';
+import { Books, Pages, Images, Strokes, Prefs, dbDelByBook, dbDel, dbGet, dbPut, dbKeysByBook } from './db.js';
 import { uid, cleanText } from './util.js';
 import { rotateMissRects } from './misslink.js';
 
@@ -324,6 +324,56 @@ export async function reorderPages(book, op, { onProgress } = {}) {
   return book;
 }
 
+// ============================================================
+// あとから追加したページを、本の途中に差しこむ
+// いったん末尾に追加（appendPdf）→ 新しいページを一時スロットに避難 → 後ろのページを count だけずらす
+// → 避難したページを after の次に置く。手順は book.insertPending に記録し、途中で止まっても repairBook が続きを実行する。
+async function remapNotes(bookId, fn) {
+  const obj = await Prefs.get(`notes:${bookId}`, null);
+  if (!obj) return;
+  const out = {};
+  for (const [pg, list] of Object.entries(obj)) out[fn(+pg)] = list;
+  await Prefs.set(`notes:${bookId}`, out);
+}
+
+export async function insertAppended(book, { oldN, count, after }, { onProgress } = {}) {
+  book.insertPending = { oldN, count, after, done: 0 };
+  await Books.put(book);
+  await runInsert(book, onProgress);
+  return book;
+}
+
+async function runInsert(book, onProgress) {
+  const { oldN, count, after } = book.insertPending;
+  const steps = [];
+  for (let i = 0; i < count; i++) steps.push([oldN + 1 + i, TEMP_BASE + i]);
+  for (let p = oldN; p > after; p--) steps.push([p, p + count]);
+  for (let i = 0; i < count; i++) steps.push([TEMP_BASE + i, after + 1 + i]);
+  for (let i = book.insertPending.done || 0; i < steps.length; i++) {
+    await movePageRecords(book.id, steps[i][0], steps[i][1]);
+    book.insertPending.done = i + 1;
+    await Books.put(book);
+    onProgress?.(i + 1, steps.length);
+  }
+  const map = p => (p > after && p <= oldN ? p + count : p);
+  book.bookmarks = (book.bookmarks || []).map(map).sort((x, y) => x - y);
+  book.toc = (book.toc || []).map(t => ({ ...t, page: map(t.page) })).sort((x, y) => x.page - y.page);
+  book.lastPage = map(book.lastPage || 1);
+  await remapNotes(book.id, map);
+  // 先頭に入れたら、表紙を作り直す（自分で設定した表紙はそのまま）
+  if (after === 0 && !book.coverCustom) {
+    const imgRec = await Images.get(book.id, 1);
+    if (imgRec?.blob) {
+      const img = new Image();
+      const url = URL.createObjectURL(imgRec.blob);
+      try { img.src = url; await img.decode(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
+      book.cover = await makeScaled(img, COVER_W, 0.82);
+    }
+  }
+  delete book.insertPending;
+  await Books.put(book);
+}
+
 async function movePageRecords(bookId, fromNo, toNo) {
   for (const storeName of ['images', 'pages', 'strokes']) {
     const rec = await dbGet(storeName, [bookId, fromNo]);
@@ -343,6 +393,10 @@ export async function repairBook(book) {
   let did = false;
   if (book.reorderPending?.op) {
     await reorderPages(book, book.reorderPending.op);
+    did = true;
+  }
+  if (book.insertPending) {
+    await runInsert(book);
     did = true;
   }
   for (const storeName of ['images', 'pages', 'strokes']) {

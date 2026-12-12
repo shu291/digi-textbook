@@ -611,6 +611,8 @@ function bindGestures() {
   stage.addEventListener('pointerup', finish);
   stage.addEventListener('pointercancel', e => {
     pointers.delete(e.pointerId);
+    // iPadは手のひらの触れをキャンセルとして送ってくる。それで書いているペンの線まで消さない
+    if (gesture?.id != null && e.pointerId !== gesture.id) return;
     if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); }
     if (gesture?.type === 'missrect') updateMissSel(null);
     if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, true);

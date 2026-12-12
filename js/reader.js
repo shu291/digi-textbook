@@ -1683,7 +1683,9 @@ function openNoteCard(n) {
     ctx.stroke();
   };
   // 消しゴム: 道具の消しゴム（ペンは二回トントンで切り替えた消しゴム）でなぞった線を消す
-  const erasing = pt => drawState.tool === 'eraser' || (pt === 'pen' && drawState.tool === 'hand' && R.pencil === 'eraser');
+  const erasing = () => drawState.tool === 'eraser' || (drawState.tool === 'hand' && R.pencil === 'eraser');
+  const penTap = createPenTap();     // ペン先／指で書くときの2回トントン
+  const fingerTap = createPenTap();  // Pencilを使っているときの、書かない指の2回トントン
   const eraseAt = e => {
     const r = cv.getBoundingClientRect();
     const [x, y] = norm(e), rad = 12 / r.width;
@@ -1694,26 +1696,50 @@ function openNoteCard(n) {
   let erase = false;
   cv.addEventListener('pointerdown', e => {
     if (e.pointerType === 'pen') penSeen = true;
-    if (e.pointerType === 'touch' && (penSeen || (drawState.penSeen && !drawState.fingerDraw))) return; // Pencilで書いているときの手のひらは無視
+    if (e.pointerType === 'touch' && (penSeen || (drawState.penSeen && !drawState.fingerDraw))) {
+      // Pencilで書いているときの指は書かない。ただし2回トントンはペン⇄消しゴムの切り替えにする
+      if (!cur && !erase) fingerTap.down(e);
+      return;
+    }
     if (cur || erase) return;
     e.preventDefault();
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
     rc = null;
-    if (erasing(e.pointerType)) { erase = e.pointerId; eraseAt(e); return; }
+    penTap.down(e, n.strokes.length);
+    if (erasing()) { erase = e.pointerId; eraseAt(e); return; }
     cur = { id: e.pointerId, pts: [norm(e)] };
     n.strokes.push(cur);
     ink(cur.pts);
   });
   cv.addEventListener('pointermove', e => {
     if (erase && e.pointerId === erase) { eraseAt(e); return; }
+    if (e.pointerId === (cur?.id ?? erase)) penTap.move(e); else fingerTap.move(e);
     if (!cur || e.pointerId !== cur.id) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs.length ? evs : [e]) { cur.pts.push(norm(ev)); ink(cur.pts); }
   });
   const end = e => {
-    if (erase && e.pointerId === erase) { erase = false; saveNotesSoon(); if (R.eraserOnce) toggleEraser(); return; }
+    if (e.pointerType === 'touch' && e.pointerId !== cur?.id && e.pointerId !== erase) {
+      if (e.type === 'pointerup' && fingerTap.up()) toggleEraser(); else if (e.type !== 'pointerup') fingerTap.cancel();
+      return;
+    }
+    if (erase && e.pointerId === erase) {
+      erase = false;
+      const tap = e.type === 'pointerup' ? penTap.up() : (penTap.cancel(), null);
+      if (tap) { toggleEraser(); return; }
+      saveNotesSoon(); if (R.eraserOnce) toggleEraser(); return;
+    }
     if (!cur || e.pointerId !== cur.id) return;
     const done = cur;
+    // ペン先/指の2回トントン: 付いた点をなかったことにして、ペン⇄消しゴムを切り替える
+    const tap = e.type === 'pointerup' ? penTap.up() : (penTap.cancel(), null);
+    if (tap != null) {
+      cur = null;
+      n.strokes.length = Math.min(n.strokes.length, tap.mark);
+      paint(); refreshMark(); saveNotesSoon();
+      toggleEraser();
+      return;
+    }
     if (done.pts.length > 1) ink(done.pts, true);
     delete done.id; cur = null;
     // ぐしゃぐしゃ塗りで消す（ページの書きこみと同じ）

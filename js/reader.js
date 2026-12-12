@@ -419,6 +419,9 @@ function bindGestures() {
 
   const stage = el.stage;
   stage.addEventListener('contextmenu', e => e.preventDefault());
+  // iPad の「スクリブル」（Pencilの手書き→文字）や長おしメニューに、書き出しを横取りされないようにする。
+  // 計算スペースが書きやすいのは、これをしているから。
+  stage.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
 
   stage.addEventListener('pointerdown', e => {
     if (R.animating) return;
@@ -1626,6 +1629,8 @@ function openNoteCard(n) {
   card.style.top = (pos.y + 18 + n.h < rect.height - 8 ? pos.y + 18 : Math.max(8, pos.y - 18 - n.h)) + 'px';
 
   const cv = card.querySelector('.nc-canvas');
+  cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); // スクリブルに横取りされない
+  cv.addEventListener('contextmenu', e => e.preventDefault());
   const ctx = cv.getContext('2d');
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const paint = () => {

@@ -96,6 +96,35 @@ export function redraw() {
   drawStatic(cur.ctx, cur.list, cur.w, cur.h, drawState.sheetMode);
 }
 
+// ペンは「新しく伸びた分だけ」を描き足す（ページ全体を毎回描き直すと、書きこみが増えたとき重くて反応が悪くなる）
+function inkSetup() {
+  const c = cur.ctx;
+  c.lineJoin = 'round'; c.lineCap = 'round';
+  c.lineWidth = Math.max(1.2, live.stroke.size * cur.w);
+  c.strokeStyle = live.stroke.color;
+  c.globalAlpha = 1; c.globalCompositeOperation = 'source-over';
+  return c;
+}
+function inkSegment(final = false) {
+  const st = live.stroke, p = st.pts, n = p.length, w = cur.w, h = cur.h;
+  const c = inkSetup();
+  const mid = (a, b) => [(a[0] + b[0]) / 2 * w, (a[1] + b[1]) / 2 * h];
+  c.beginPath();
+  if (n === 1) {
+    c.moveTo(p[0][0] * w, p[0][1] * h); c.lineTo(p[0][0] * w + 0.1, p[0][1] * h);
+  } else if (final) {
+    const m = mid(p[n - 2], p[n - 1]);
+    c.moveTo(m[0], m[1]); c.lineTo(p[n - 1][0] * w, p[n - 1][1] * h);
+  } else if (n === 2) {
+    const m = mid(p[0], p[1]);
+    c.moveTo(p[0][0] * w, p[0][1] * h); c.lineTo(m[0], m[1]);
+  } else {
+    const a = mid(p[n - 3], p[n - 2]), b = mid(p[n - 2], p[n - 1]);
+    c.moveTo(a[0], a[1]); c.quadraticCurveTo(p[n - 2][0] * w, p[n - 2][1] * h, b[0], b[1]);
+  }
+  c.stroke();
+}
+
 let rafPending = false;
 function scheduleRedraw() {
   if (rafPending) return;
@@ -120,7 +149,7 @@ export function beginStroke(nx, ny, t = drawState.tool) {
   };
   cur.list.push(s);
   live = { stroke: s };
-  scheduleRedraw();
+  if (t === 'pen') inkSegment(); else scheduleRedraw();
   return true;
 }
 
@@ -131,7 +160,7 @@ export function moveStroke(nx, ny) {
   const [lx, ly] = pts[pts.length - 1];
   if (Math.hypot(nx - lx, ny - ly) < 0.0012) return; // 細かすぎる点は間引く
   pts.push([nx, ny]);
-  scheduleRedraw();
+  if (live.stroke.tool === 'pen') inkSegment(); else scheduleRedraw();
 }
 
 // screenW = 画面に表示されているページの幅(px)。ぐしゃぐしゃ塗りの判定に使う
@@ -139,14 +168,17 @@ export function endStroke(cancel = false, screenW = 0) {
   if (!live || !cur) { live = null; return; }
   if (live.erasing) { live = null; saveSoon(); changed(); return; }
   const s = live.stroke;
-  live = null;
   if (cancel) {
+    live = null;
     cur.list = cur.list.filter(x => x !== s);
     scheduleRedraw();
     return;
   }
-  if (!(s.tool === 'pen' && screenW && scrub(s, screenW))) pushUndo({ type: 'add', stroke: s });
-  scheduleRedraw();
+  if (s.tool === 'pen' && s.pts.length > 1) inkSegment(true);
+  const scrubbed = s.tool === 'pen' && screenW && scrub(s, screenW);
+  live = null;
+  if (!scrubbed) pushUndo({ type: 'add', stroke: s });
+  if (scrubbed || s.tool !== 'pen') scheduleRedraw(); // ペンは描き足しずみなので全体の描き直しは要らない
   saveSoon();
 }
 

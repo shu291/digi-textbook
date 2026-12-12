@@ -769,3 +769,5 @@ body.reading #ocrBar { bottom: auto; top: calc(env(safe-area-inset-top) + 100px)
 .nc-chip.on { border-color: #2b2b2b; }
 .nm-btn { font-size: 14px; padding: 10px; border-radius: 8px; background: var(--panel2); }
 .nm-btn.danger { color: var(--accent); }
+
+.sticky.lift { transform: translate(-50%, -50%) scale(calc(var(--inv, 1) * 1.35)); box-shadow: 0 8px 18px rgba(0, 0, 0, .4); transition: transform .12s; }

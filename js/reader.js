@@ -2,7 +2,7 @@
 import { Books, Pages, Images, Strokes, Prefs } from './db.js';
 import * as draw from './draw.js';
 import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
-import { createPenTap } from './gesture.js';
+import { createPenTap, scribbleHits } from './gesture.js';
 import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } from './util.js';
 import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
@@ -468,7 +468,7 @@ function bindGestures() {
         const nh = !R.noteArm && noteAt(e);
         if (nh) {
           const g = gesture;
-          g.noteTimer = setTimeout(() => { if (gesture === g && !g.moved) { g.long = true; openNoteMenu(nh); } }, 450);
+          g.noteTimer = setTimeout(() => { if (gesture === g && !g.moved) { g.long = true; g.note = nh; liftNote(nh, true); } }, 450);
         }
       }
     } else if (pointers.size === 2 && !(gesture?.type === 'draw' && gesture.pen)) { // 書いている間の手のひらは無視
@@ -525,6 +525,11 @@ function bindGestures() {
       return;
     }
 
+    if (gesture.type === 'press' && gesture.long) { // 長おしのあとのドラッグ: 付箋を動かす
+      gesture.dragged = true;
+      moveNote(gesture.note, e);
+      return;
+    }
     if (gesture.type === 'press') {
       const dx = e.clientX - gesture.x0;
       const dy = e.clientY - gesture.y0;
@@ -577,6 +582,13 @@ function bindGestures() {
       }
       return;
     }
+    if (gesture.type === 'press' && gesture.long) { // 動かし終わり / 動かさず離したらメニュー
+      const g = gesture;
+      gesture = null;
+      liftNote(g.note, false);
+      if (g.dragged) saveNotesSoon(); else openNoteMenu(g.note);
+      return;
+    }
     if (gesture.type === 'press') {
       const g = gesture;
       gesture = null;
@@ -596,6 +608,7 @@ function bindGestures() {
     if (gesture?.type === 'draw') { draw.endStroke(true); penTap.cancel(); }
     if (gesture?.type === 'missrect') updateMissSel(null);
     if (gesture?.type === 'press' && gesture.rowDx) setRowBase(0, true);
+    if (gesture?.long) { liftNote(gesture.note, false); saveNotesSoon(); }
     gesture = null;
   });
 
@@ -1512,6 +1525,20 @@ function addNote(x, y) {
   openNoteCard(n);
 }
 
+// 長おしで持ち上げて動かす
+function liftNote(n, on) {
+  R.slots[1].box.querySelector(`.sticky[data-id="${n.id}"]`)?.classList.toggle('lift', on);
+}
+function moveNote(n, e) {
+  const rect = el.stage.getBoundingClientRect();
+  const v = R.view, b = R.curBox;
+  const cx = (e.clientX - rect.left - v.tx) / v.scale, cy = (e.clientY - rect.top - v.ty) / v.scale;
+  n.x = clamp((cx - b.left) / b.w, 0, 1);
+  n.y = clamp((cy - b.top) / b.h, 0, 1);
+  const d = R.slots[1].box.querySelector(`.sticky[data-id="${n.id}"]`);
+  if (d) { d.style.left = (n.x * 100) + '%'; d.style.top = (n.y * 100) + '%'; }
+}
+
 let noteLastId = null;
 function closeNoteCard() {
   $('#noteCard')?.remove();
@@ -1624,25 +1651,48 @@ function openNoteCard(n) {
     const r = cv.getBoundingClientRect();
     return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.width];
   };
+  // 消しゴム: 道具の消しゴム（ペンは二回トントンで切り替えた消しゴム）でなぞった線を消す
+  const erasing = pt => drawState.tool === 'eraser' || (pt === 'pen' && drawState.tool === 'hand' && R.pencil === 'eraser');
+  const eraseAt = e => {
+    const r = cv.getBoundingClientRect();
+    const [x, y] = norm(e), rad = 12 / r.width;
+    const before = n.strokes.length;
+    n.strokes = n.strokes.filter(st => !st.pts.some(p => Math.hypot(p[0] - x, p[1] - y) < rad));
+    if (n.strokes.length !== before) { paint(); refreshMark(); }
+  };
+  let erase = false;
   cv.addEventListener('pointerdown', e => {
     if (e.pointerType === 'pen') penSeen = true;
     if (e.pointerType === 'touch' && penSeen) return; // Pencilで書いているときの手のひらは無視
-    if (cur) return;
+    if (cur || erase) return;
     e.preventDefault();
     try { cv.setPointerCapture(e.pointerId); } catch { /* 合成イベント */ }
+    if (erasing(e.pointerType)) { erase = e.pointerId; eraseAt(e); return; }
     cur = { id: e.pointerId, pts: [norm(e)] };
     n.strokes.push(cur);
     paint();
   });
   cv.addEventListener('pointermove', e => {
+    if (erase && e.pointerId === erase) { eraseAt(e); return; }
     if (!cur || e.pointerId !== cur.id) return;
     const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
     for (const ev of evs.length ? evs : [e]) cur.pts.push(norm(ev));
     paint();
   });
   const end = e => {
+    if (erase && e.pointerId === erase) { erase = false; saveNotesSoon(); return; }
     if (!cur || e.pointerId !== cur.id) return;
-    delete cur.id; cur = null;
+    const done = cur;
+    delete done.id; cur = null;
+    // ぐしゃぐしゃ塗りで消す（ページの書きこみと同じ）
+    const k = cv.getBoundingClientRect().width;
+    const px = st => st.pts.map(p => [p[0] * k, p[1] * k]);
+    const others = n.strokes.filter(st => st !== done);
+    const hits = scribbleHits(px(done), others.map(px)).map(i => others[i]);
+    if (hits.length) {
+      n.strokes = n.strokes.filter(st => st !== done && !hits.includes(st));
+      paint();
+    }
     refreshMark(); saveNotesSoon();
   };
   cv.addEventListener('pointerup', end);

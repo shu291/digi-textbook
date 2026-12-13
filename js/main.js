@@ -19,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.42'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.43'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -968,16 +968,34 @@ async function runSync({ pull, quiet = false, onProgress } = {}) {
     const stat = await syncAll(be, { pull, onProgress });
     lastPushAt = Date.now();
     await Prefs.set('lastSyncAt', lastPushAt);
+    await Prefs.set('lastSyncInfo', { at: lastPushAt, pull, pushed: stat.pushed, pulled: stat.pulled, books: stat.books, cloud: stat.cloud, error: stat.error || null });
     if (!quiet) {
       let msg = stat.error ? '同期できなかった本があります' : '同期しました';
       if (stat.remoteOnly.length) msg += `（他の端末にだけある本: ${stat.remoteOnly.join('、')}。同じPDFを取り込むと反映されます）`;
       toast(msg, stat.remoteOnly.length ? 6000 : 2400);
     }
     return stat;
+  } catch (e) {
+    await Prefs.set('lastSyncInfo', { at: Date.now(), failed: e?.code || e?.message || String(e) });
+    throw e;
   } finally { syncing = false; }
 }
 
-function syncCardHtml(user, lastAt) {
+// 「同期の状態」: どの本がクラウドにあるか・エラーは何か（同期されないときの原因探し用）
+function syncDetailHtml(info) {
+  if (!info) return '';
+  const when = new Date(info.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  if (info.failed) return `<p class="sync-info err">⚠️ 最後の同期（${when}）が失敗: <b>${escapeHtml(info.failed)}</b></p>`;
+  const rows = (info.books || []).map(b =>
+    `<li>${b.err ? '⚠️' : b.inCloud ? '🔗' : '🆕'} ${escapeHtml(b.title)}（${b.pageCount}p）<small>${
+      b.err ? ' エラー: ' + escapeHtml(b.err) : b.inCloud ? ' 他の端末と同じ本' : ' クラウドに無かったので送信'}</small></li>`).join('');
+  const cloud = (info.cloud || []).map(c => `<li>${escapeHtml(c.title)}（${c.pageCount ?? '?'}p）</li>`).join('');
+  return `<details class="sync-info"><summary>同期の状態（${when}・送信${info.pushed || 0}／受信${info.pulled || 0}）${info.error ? ' ⚠️' : ''}</summary>
+    <p><b>この端末の本</b></p><ul>${rows || '<li>なし</li>'}</ul>
+    <p><b>クラウドにある本</b>（タイトルとページ数が同じ本が同じ本）</p><ul>${cloud || '<li>なし</li>'}</ul></details>`;
+}
+
+function syncCardHtml(user, lastAt, info) {
   if (!cloudConfigured()) {
     return `<div class="setting-card"><b>他の端末と同期</b>
       <p><small>Firebase の設定がまだ入っていません（js/firebase-config.js）。入れると、Google ログインでスマホとパソコンの記録がそろいます</small></p></div>`;
@@ -994,7 +1012,7 @@ function syncCardHtml(user, lastAt) {
     <div class="modal-btns left">
       <button class="btn prime" id="stSyncNow">いま同期</button>
       <button class="btn ghost" id="stSignOut">ログアウト</button>
-    </div></div>`;
+    </div>${syncDetailHtml(info)}</div>`;
 }
 
 async function openSettings() {
@@ -1023,7 +1041,7 @@ async function openSettings() {
       <span><b>指で描く</b><br><small>OFF = Apple Pencil専用（指はスクロール）</small></span>
       <input type="checkbox" id="stFinger" ${drawState.fingerDraw ? 'checked' : ''}>
     </label>
-    ${syncCardHtml(syncUser, lastSyncAt)}
+    ${syncCardHtml(syncUser, lastSyncAt, await Prefs.get('lastSyncInfo', null))}
     <div class="setting-card">
       <b>書き込みのバックアップ</b>
       <p><small>書き込み・目次・しおり・文字データをファイルに保存できます（ページ画像はふくまれません。復元は同じPDFを取り込んでから）</small></p>

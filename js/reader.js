@@ -50,7 +50,7 @@ export function initReader() {
   Object.assign(el, {
     reader: $('#reader'), stage: $('#stage'), zoomWrap: $('#zoomWrap'), pageRow: $('#pageRow'),
     head: $('#rdHead'), foot: $('#rdFoot'),
-    title: $('#rdTitle'), pageInd: $('#rdPageInd'),
+    title: $('#rdTitle'), pageInd: $('#rdPageInd'), studyIndex: $('#studyIndex'),
     slider: $('#pageSlider'),
     backBtn: $('#backBtn'), searchBtn: $('#rdSearchBtn'), bookmarkBtn: $('#bookmarkBtn'),
     panelBtn: $('#panelBtn'), menuBtn: $('#rdMenuBtn'),
@@ -783,8 +783,37 @@ function showUi(show) {
   $('#focusDock').hidden = show;
 }
 
+// ---- 学習インデックス（上のバーの下。「いつ・どのページをやったか」をページ順の見出しで並べる） ----
+let studySig = '';
+const mdLabel = ymd => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}`; };
+const rangeLabel = r => (r.from === r.to ? `p.${r.from}` : `p.${r.from}–${r.to}`);
+
+function renderStudyIndex() {
+  const box = el.studyIndex;
+  if (!box || !R.book) return;
+  const list = [...(R.book.study || [])].sort((a, b) => a.from - b.from || a.date.localeCompare(b.date));
+  const sig = JSON.stringify(list);
+  if (sig !== studySig) {
+    studySig = sig;
+    box.innerHTML = `<button class="si-chip si-add" id="siAdd">＋ 学習を記録</button>` + list.map(r =>
+      `<button class="si-chip" data-from="${r.from}" data-to="${r.to}"><b>${mdLabel(r.date)}</b> ${rangeLabel(r)}</button>`).join('');
+    $('#siAdd', box).onclick = addStudyEntry;
+    $$('.si-chip[data-from]', box).forEach(c => { c.onclick = () => gotoPage(+c.dataset.from, { instant: true }); });
+  }
+  // いまのページが入っている記録を目立たせる
+  let first = null;
+  $$('.si-chip[data-from]', box).forEach(c => {
+    const on = R.pageNo >= +c.dataset.from && R.pageNo <= +c.dataset.to;
+    c.classList.toggle('on', on);
+    if (on && !first) first = c;
+  });
+  box.classList.toggle('studied', !!first);
+  if (first) first.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+
 function updateHud() {
-  el.pageInd.textContent = `${R.pageNo} / ${R.total}`;
+  renderStudyIndex();
+  el.pageInd.textContent = `${R.pageNo} / ${R.total}${el.studyIndex?.classList.contains('studied') ? '　✓学習ずみ' : ''}`;
   el.slider.value = R.pageNo;
   el.bookmarkBtn.classList.toggle('active', R.book.bookmarks.includes(R.pageNo));
   updateDrawHud();
@@ -1057,7 +1086,7 @@ function renderPanel() {
     btn.onclick = async () => {
       b.study = (b.study || []).filter(r => r.id !== btn.dataset.id);
       await Books.put(b);
-      renderPanel();
+      renderPanel(); renderStudyIndex(); updateHud();
     };
   });
   $$('.bm-del', el.panelBody).forEach(btn => {
@@ -1167,11 +1196,14 @@ function addTocEntry() {
 
 // ---- 学習記録（いつ・どのページからどのページまでやったか） ----
 function addStudyEntry() {
+  // はじめのページは「前回の記録のつづき」（いまのページより前のときだけ）。おわりはいまのページ
+  const lastEnd = Math.max(0, ...(R.book.study || []).map(r => r.to));
+  const defFrom = lastEnd >= 1 && lastEnd < R.pageNo ? lastEnd + 1 : R.pageNo;
   const box = openModal(`
     <h3 class="modal-title">学習したページを記録</h3>
     <label class="field"><span>学習した日</span><input id="stDate" type="date" value="${localDate()}"></label>
     <div class="field-row">
-      <label class="field"><span>はじめのページ</span><input id="stFrom" type="number" inputmode="numeric" min="1" max="${R.total}" value="${R.pageNo}"></label>
+      <label class="field"><span>はじめのページ</span><input id="stFrom" type="number" inputmode="numeric" min="1" max="${R.total}" value="${defFrom}"></label>
       <label class="field"><span>おわりのページ</span><input id="stTo" type="number" inputmode="numeric" min="1" max="${R.total}" value="${R.pageNo}"></label>
     </div>
     <div class="modal-btns">
@@ -1188,8 +1220,9 @@ function addStudyEntry() {
     (R.book.study ||= []).push({ id: uid(), date, from, to });
     await Books.put(R.book);
     closeModal();
-    R.panelTab = 'study';
-    openPanel('study');
+    renderStudyIndex();
+    updateHud();
+    if (!el.panel.hidden) { R.panelTab = 'study'; openPanel('study'); }
     toast('記録しました');
   };
 }

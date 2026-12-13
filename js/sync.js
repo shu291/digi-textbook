@@ -6,7 +6,9 @@
 // 競合の解き方: 本のまとまりごと（メタ / 付箋 / ページごとの書き込み）に「あとから変えたほうが勝つ」。
 // ただし「いつ変えたか不明な古いデータ」が相手と出会ったときは、どちらも捨てずに合流させる。
 // ページの並べ替え・差しこみをしたときは layoutAt を進め、新しいほうの並びで書き込みごと入れ替える。
-import { Books, Strokes, Prefs } from './db.js';
+import { Books, Pages, Strokes, Prefs } from './db.js';
+import { bookMissNotes, putMissNoteRaw, deleteMissNote } from './misslink.js';
+import { uid } from './util.js';
 
 // 文字列 → 短い16進（ドキュメントIDに使う。タイトルに / などが入っていても安全）
 function hash(s) {
@@ -86,7 +88,7 @@ export async function syncAll(be, { pull = true, onProgress } = {}) {
     const row = { title: b.title, pageCount: b.pageCount, inCloud: remote.has(key) };
     stat.books.push(row);
     try {
-      await syncBook(be, b, key, remote.get(key) || null, pull, stat);
+      await syncBook(be, b, key, remote.get(key) || null, pull, stat, row);
     } catch (e) {
       console.warn('同期に失敗', b.title, e);
       row.err = e?.code || e?.message || String(e);
@@ -97,7 +99,7 @@ export async function syncAll(be, { pull = true, onProgress } = {}) {
   return stat;
 }
 
-async function syncBook(be, b, key, rdoc, pull, stat) {
+async function syncBook(be, b, key, rdoc, pull, stat, row = {}) {
   const patch = {};        // リモートに書く項目
   let localDirty = false;  // 端末側を書き換えたか
 
@@ -212,6 +214,13 @@ async function syncBook(be, b, key, rdoc, pull, stat) {
   }
   if (strokeChanged || wipeRemote) patch.strokeAt = strokeAt;
 
+  // ---- ミス復習（この教科書アプリから登録したもの） ----
+  await syncMiss(be, b, key, rdoc, pull, patch, stat, row);
+
+  // 設定画面の「同期の状態」に出す件数（付箋・ミス）
+  const countNotes = o => Object.values(o || {}).reduce((s, l) => s + (l?.length || 0), 0);
+  row.notes = { local: countNotes(await Prefs.get(notesKey, {})), cloud: countNotes(patch.notes ? JSON.parse(patch.notes) : rNotes) };
+
   if (!b.syncKey) { b.syncKey = key; localDirty = true; }
   if (localDirty) await Books.put(b);
   if (Object.keys(patch).length) await be.setBook(key, { ...patch, updatedAt: Date.now() });
@@ -224,4 +233,72 @@ async function pushStroke(be, key, p, rec, strokeAt) {
   await be.setStroke(key, p, { list, updatedAt: rec.updatedAt });
   strokeAt[p] = rec.updatedAt;
   return true;
+}
+
+// ---- ミス復習の同期 ----
+// 1問ごとに users/{uid}/books/{key}/miss/{id}。本の記録の missAt（id → 更新時刻）で、変わったものだけ読み書きする。
+// 本の中の位置は、端末ごとに違う「ページ背番号」ではなくページ番号で持つ（受け取る側で自分の背番号に直す）。
+// ページの並べ替えを端末ごとに別々にすると位置がずれるので、並べ替えはどの端末でも同じにしておくこと。
+const lastHist = n => (n.history?.length ? n.history[n.history.length - 1].at : 0);
+
+async function syncMiss(be, b, key, rdoc, pull, patch, stat, row) {
+  const rAt = { ...(rdoc?.missAt || {}) };
+  const local = await bookMissNotes(b.id);
+  const tombs = await Prefs.get('missTomb', {});
+  const pages = await Pages.byBook(b.id);
+  const byNo = new Map(pages.map(p => [p.pageNo, p]));
+  const byUid = new Map(pages.filter(p => p.uid).map(p => [p.uid, p.pageNo]));
+  const lmap = new Map(local.map(n => [n.id, n]));
+  let changed = false;
+
+  const push = async n => {
+    const pageNo = byUid.get(n.ref.pageUid);
+    if (!pageNo) return; // ページが見つからない
+    const at = n.updatedAt || lastHist(n) || n.createdAt || Date.now();
+    if (!n.updatedAt) { n.updatedAt = at; await putMissNoteRaw(n); }
+    await be.setMiss(key, n.id, {
+      id: n.id, createdAt: n.createdAt || at, subject: n.subject || '', cause: n.cause || '', unit: n.unit || '', memo: n.memo || '',
+      step: n.step || 0, dueAt: n.dueAt ?? null, mastered: !!n.mastered, history: n.history || [],
+      rect: n.ref.rect, pageNo, bookTitle: b.title, updatedAt: at,
+    });
+    rAt[n.id] = at; changed = true; stat.pushed++;
+  };
+  const pullOne = async id => {
+    const d = await be.getMiss(key, id);
+    if (!d) return;
+    const cur = lmap.get(id);
+    if (d.deleted) { if (cur) { await deleteMissNote(id, { tomb: false }); lmap.delete(id); stat.pulled++; } return; }
+    const page = byNo.get(d.pageNo);
+    if (!page) return; // この端末にそのページが無い
+    if (!page.uid) {
+      page.uid = uid();
+      try { await Pages.put(page); } catch (e) { console.warn('ページの背番号を保存できません', e); return; }
+      byUid.set(page.uid, page.pageNo);
+    }
+    const note = {
+      ...(cur || { qImg: null, aImg: null }),
+      id, createdAt: d.createdAt, subject: d.subject, cause: d.cause, unit: d.unit, memo: d.memo,
+      step: d.step, dueAt: d.dueAt, mastered: d.mastered, history: d.history || [], updatedAt: d.updatedAt,
+      ref: { ...(cur?.ref || {}), app: 'digi-textbook', bookId: b.id, bookTitle: b.title, pageUid: page.uid, rect: d.rect },
+    };
+    await putMissNoteRaw(note); lmap.set(id, note); stat.pulled++;
+  };
+
+  for (const id of new Set([...lmap.keys(), ...Object.keys(rAt)])) {
+    const n = lmap.get(id);
+    const ra = rAt[id] || 0;
+    if (n) {
+      const na = n.updatedAt || lastHist(n) || n.createdAt || 0;
+      if (!ra || na > ra) await push(n);
+      else if (ra > na && pull) await pullOne(id);
+    } else if (ra) {
+      const t = tombs[id];
+      if (t && t >= ra) { // 自分で消した → 消したことをクラウドにも伝える
+        await be.setMiss(key, id, { id, deleted: true, updatedAt: t });
+        rAt[id] = t; changed = true;
+      } else if (pull) await pullOne(id);
+    }
+  }
+  if (changed) patch.missAt = rAt;
+  row.miss = { local: lmap.size, cloud: Object.values(rAt).filter(Boolean).length };
 }

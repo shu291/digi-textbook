@@ -19,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.45'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.46'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -1010,7 +1010,8 @@ function syncDetailHtml(info) {
   if (info.failed) return `<p class="sync-info err">⚠️ 最後の同期（${when}）が失敗: <b>${escapeHtml(info.failed)}</b></p>`;
   const rows = (info.books || []).map(b =>
     `<li>${b.err ? '⚠️' : b.inCloud ? '🔗' : '🆕'} ${escapeHtml(b.title)}（${b.pageCount}p）<small>${
-      b.err ? ' エラー: ' + escapeHtml(b.err) : b.inCloud ? ' 他の端末と同じ本' : ' クラウドに無かったので送信'}</small></li>`).join('');
+      b.err ? ' エラー: ' + escapeHtml(b.err) : b.inCloud ? ' 他の端末と同じ本' : ' クラウドに無かったので送信'}${
+      b.notes || b.miss ? `<br>付箋 ${b.notes?.local ?? 0}（クラウド${b.notes?.cloud ?? 0}）・ミス ${b.miss?.local ?? 0}（クラウド${b.miss?.cloud ?? 0}）` : ''}</small></li>`).join('');
   const cloud = (info.cloud || []).map(c => `<li>${escapeHtml(c.title)}（${c.pageCount ?? '?'}p）</li>`).join('');
   return `<details class="sync-info"><summary>同期の状態（${when}・送信${info.pushed || 0}／受信${info.pulled || 0}）${info.error ? ' ⚠️' : ''}</summary>
     <p><b>この端末の本</b></p><ul>${rows || '<li>なし</li>'}</ul>

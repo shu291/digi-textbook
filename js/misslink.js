@@ -1,7 +1,7 @@
 // ミスノート連携: 同じ shu291.github.io 上のミスノート (../miss-note/) の
 // IndexedDB「missnote」を直接読み書きする。
 // 問題の画像はコピーせず、「どの本・どのページ・どの範囲か」(ref) だけを登録する。
-import { Pages, Images } from './db.js';
+import { Pages, Images, Prefs } from './db.js';
 import { uid, subjectOf } from './util.js';
 
 export const INTERVALS = [1, 3, 7, 16, 35]; // ミスノートと同じ復習間隔
@@ -39,8 +39,14 @@ async function mStore(name, mode = 'readonly') {
 
 export async function allMissNotes() { return reqProm((await mStore('notes')).getAll()); }
 export async function getMissNote(id) { return reqProm((await mStore('notes')).get(id)); }
-export async function putMissNote(n) { return reqProm((await mStore('notes', 'readwrite')).put(n)); }
-export async function deleteMissNote(id) { return reqProm((await mStore('notes', 'readwrite')).delete(id)); }
+// 同期のため、保存のたびに更新時刻を付ける
+export async function putMissNote(n) { n.updatedAt = Date.now(); return reqProm((await mStore('notes', 'readwrite')).put(n)); }
+export async function putMissNoteRaw(n) { return reqProm((await mStore('notes', 'readwrite')).put(n)); } // 同期で受け取ったものをそのまま置く
+// 自分で消したときは「消した」印（墓標）を残して、他の端末にも消えたことを伝える。本ごと消すとき(tomb:false)は残さない
+export async function deleteMissNote(id, { tomb = true } = {}) {
+  await reqProm((await mStore('notes', 'readwrite')).delete(id));
+  if (tomb) { const t = await Prefs.get('missTomb', {}); t[id] = Date.now(); await Prefs.set('missTomb', t); }
+}
 
 // この教科書アプリ由来の登録だけ（写真から登録したものはミスノート側で見る）
 export async function bookMissNotes(bookId = null) {
@@ -158,6 +164,6 @@ export async function rotateMissRects(bookId, pageUid, turns) {
 // 本を削除するときに、その本のミス登録も一緒に消す
 export async function deleteMissOfBook(bookId) {
   const notes = await bookMissNotes(bookId);
-  for (const n of notes) await deleteMissNote(n.id);
+  for (const n of notes) await deleteMissNote(n.id, { tomb: false });
   return notes.length;
 }

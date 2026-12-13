@@ -86,6 +86,13 @@ export async function makeBackend() {
     async setStroke(key, pageNo, { list, updatedAt }) {
       await fs.setDoc(fs.doc(strokes(key), String(pageNo)), { pageNo, list, updatedAt });
     },
+    async getMiss(key, id) {
+      const snap = await fs.getDoc(fs.doc(fs.collection(db, 'users', user.uid, 'books', key, 'miss'), id));
+      return snap.exists() ? snap.data() : null;
+    },
+    async setMiss(key, id, data) {
+      await fs.setDoc(fs.doc(fs.collection(db, 'users', user.uid, 'books', key, 'miss'), id), clean(data));
+    },
     async deleteStrokes(key) {
       const snap = await fs.getDocs(strokes(key));
       await Promise.all(snap.docs.map(d => fs.deleteDoc(d.ref)));

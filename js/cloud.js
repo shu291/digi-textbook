@@ -5,6 +5,7 @@ import { firebaseConfig } from './firebase-config.js';
 const V = '11.10.0';
 const BASE = `https://www.gstatic.com/firebasejs/${V}/`;
 let sdkPromise = null;
+let sdkReady = null; // 読み込みが終わったら入る。ログインボタンで「押した直後に同期的に」使うため
 
 export const cloudConfigured = () => !!(firebaseConfig && firebaseConfig.apiKey && firebaseConfig.projectId);
 
@@ -20,11 +21,14 @@ function load() {
       const a = auth.getAuth(fapp);
       // 社内LANやプロキシ越しでも動くように、必要なら自動で long-polling に切り替える
       const db = fs.initializeFirestore(fapp, { experimentalAutoDetectLongPolling: true });
-      return { auth, fs, a, db };
+      return (sdkReady = { auth, fs, a, db });
     })().catch(e => { sdkPromise = null; throw e; });
   }
   return sdkPromise;
 }
+
+// 設定画面を開いた時点で先に読み込んでおく（ログインボタンを押した瞬間に待たされないように）
+export function preloadCloud() { if (cloudConfigured()) load().catch(() => {}); }
 
 // ログイン状態が決まるのを待って、ユーザー（なければ null）を返す
 export async function waitUser() {
@@ -33,8 +37,10 @@ export async function waitUser() {
   return s.a.currentUser;
 }
 
+// 注意: iPhone は「ボタンを押した直後」にしかポップアップを開かせない。
+// 読み込み済みなら await を挟まずにそのまま開く（preloadCloud で先に読んでおく）。
 export async function signIn() {
-  const s = await load();
+  const s = sdkReady || await load();
   const provider = new s.auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
   try {

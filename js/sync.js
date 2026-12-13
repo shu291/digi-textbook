@@ -57,7 +57,11 @@ export async function syncAll(be, { pull = true, onProgress } = {}) {
   const remote = await be.listBooks();
   const books = await Books.all();
   const seen = new Set();
-  const stat = { pushed: 0, pulled: 0, remoteOnly: [] };
+  const stat = {
+    pushed: 0, pulled: 0, remoteOnly: [],
+    books: [], // この端末の本ごとの結果（設定画面の「同期の状態」に出す）
+    cloud: [...remote.values()].map(d => ({ title: d.title || '(無題)', pageCount: d.pageCount })),
+  };
 
   for (let i = 0; i < books.length; i++) {
     const b = books[i];
@@ -65,11 +69,14 @@ export async function syncAll(be, { pull = true, onProgress } = {}) {
     if (seen.has(key)) continue; // 同じ名前・同じページ数の本が2冊あるときは先の1冊だけ
     seen.add(key);
     onProgress?.(i + 1, books.length, b.title);
+    const row = { title: b.title, pageCount: b.pageCount, inCloud: remote.has(key) };
+    stat.books.push(row);
     try {
       await syncBook(be, b, key, remote.get(key) || null, pull, stat);
     } catch (e) {
       console.warn('同期に失敗', b.title, e);
-      stat.error = e;
+      row.err = e?.code || e?.message || String(e);
+      stat.error = row.err;
     }
   }
   for (const [key, d] of remote) if (!seen.has(key)) stat.remoteOnly.push(d.title || '(無題)');

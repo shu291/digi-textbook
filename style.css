@@ -814,3 +814,10 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .study-jump:active { background: var(--panel2); }
 .study-date { font-size: 13px; color: var(--sub); }
 .study-range { font-weight: 700; flex: none; }
+
+/* 同期の状態 */
+.sync-info { margin-top: 10px; font-size: 12.5px; color: var(--sub); }
+.sync-info summary { cursor: pointer; font-weight: 700; }
+.sync-info ul { margin: 4px 0 8px; padding-left: 18px; }
+.sync-info li { margin: 2px 0; word-break: break-all; }
+.sync-info.err { color: #c0392b; }

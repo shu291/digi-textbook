@@ -466,7 +466,7 @@ body.focus-mode #sheetHud, body.focus-mode #rdSearchBar { display: none; }
   padding: 10px 10px 8px 14px; border-bottom: 1px solid var(--line);
 }
 #panelTabs { flex: 1; display: flex; gap: 4px; }
-#panelTabs button {
+#panelTabs button { white-space: nowrap;
   padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 700; color: var(--sub);
 }
 #panelTabs button.active { background: var(--prime); color: var(--prime-ink); }
@@ -800,3 +800,17 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 /* ページを入れる場所 */
 .ins-pos { display: inline-flex; align-items: center; gap: 6px; margin: 8px 0 4px; font-size: 15px; }
 .ins-pos input { width: 76px; font-size: 18px; padding: 8px; text-align: center; border: 1.5px solid var(--line); border-radius: 10px; background: var(--panel); color: var(--ink); -webkit-user-select: text; user-select: text; }
+
+/* 学習記録 */
+.field-row { display: flex; gap: 10px; }
+.field-row .field { flex: 1; min-width: 0; }
+.study-sum { color: var(--sub); font-size: 13px; margin: 14px 2px 0; }
+.study-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.study-list li { display: flex; align-items: center; gap: 4px; }
+.study-jump {
+  flex: 1; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 11px 10px; border-radius: 10px; text-align: left; min-width: 0;
+}
+.study-jump:active { background: var(--panel2); }
+.study-date { font-size: 13px; color: var(--sub); }
+.study-range { font-weight: 700; flex: none; }

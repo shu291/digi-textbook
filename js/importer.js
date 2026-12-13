@@ -309,6 +309,8 @@ export async function reorderPages(book, op, { onProgress } = {}) {
   book.bookmarks = (book.bookmarks || []).map(remap).sort((x, y) => x - y);
   book.toc = (book.toc || []).map(t => ({ ...t, page: remap(t.page) })).sort((x, y) => x.page - y.page);
   book.lastPage = remap(book.lastPage || 1);
+  book.study = remapStudy(book.study, remap);
+  book.layoutAt = Date.now(); // 同期: ページの並びが変わった印
 
   // 1ページ目が入れ替わったら表紙を作り直す（自分で設定した表紙はそのまま）
   if (!book.coverCustom && [...map.values()].includes(1)) {
@@ -343,6 +345,14 @@ export async function insertAppended(book, { oldN, count, after }, { onProgress 
   return book;
 }
 
+// 学習記録のページ範囲を、並べ替え・差しこみのあとの番号に直す（逆転したら入れ替える）
+function remapStudy(list, map) {
+  return (list || []).map(r => {
+    const a = map(r.from), b = map(r.to);
+    return { ...r, from: Math.min(a, b), to: Math.max(a, b) };
+  });
+}
+
 async function runInsert(book, onProgress) {
   const { oldN, count, after } = book.insertPending;
   const steps = [];
@@ -359,6 +369,8 @@ async function runInsert(book, onProgress) {
   book.bookmarks = (book.bookmarks || []).map(map).sort((x, y) => x - y);
   book.toc = (book.toc || []).map(t => ({ ...t, page: map(t.page) })).sort((x, y) => x.page - y.page);
   book.lastPage = map(book.lastPage || 1);
+  book.study = remapStudy(book.study, map);
+  book.layoutAt = Date.now(); // 同期: ページの並びが変わった印
   await remapNotes(book.id, map);
   // 先頭に入れたら、表紙を作り直す（自分で設定した表紙はそのまま）
   if (after === 0 && !book.coverCustom) {

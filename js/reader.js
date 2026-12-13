@@ -3,7 +3,7 @@ import { Books, Pages, Images, Strokes, Prefs } from './db.js';
 import * as draw from './draw.js';
 import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
 import { createPenTap, scribbleHits } from './gesture.js';
-import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } from './util.js';
+import { $, $$, clamp, escapeHtml, localDate, fmtDate, toast, openModal, closeModal, confirmDlg } from './util.js';
 import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
 import {
@@ -951,7 +951,7 @@ async function toggleBookmark() {
 
 // ============================================================ サイドパネル（目次・しおり・ページ一覧）
 function openPanel(tab) {
-  if (!['toc', 'bookmarks', 'pages'].includes(tab)) tab = 'toc'; // 検索表示のあと等
+  if (!['toc', 'bookmarks', 'study', 'pages'].includes(tab)) tab = 'toc'; // 検索表示のあと等
   R.panelTab = tab;
   el.panel.hidden = false;
   $$('#panelTabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
@@ -993,6 +993,22 @@ function renderPanel() {
          </button><button class="icon-btn small bm-del" data-page="${p}" aria-label="外す">✕</button></li>`
       ).join('') + `</ul>`;
     }
+  } else if (tab === 'study') {
+    const list = [...(b.study || [])].sort((x, y) => y.date.localeCompare(x.date) || y.id.localeCompare(x.id));
+    const seen = new Set();
+    for (const r of list) for (let p = r.from; p <= r.to; p++) seen.add(p);
+    html += `<button class="btn prime wide" id="studyAdd">＋ 学習したページを記録</button>`;
+    if (!list.length) {
+      html += `<p class="panel-empty">やった日とページ（p.3〜p.12 など）を<br>記録して、あとから一覧で見られます</p>`;
+    } else {
+      html += `<p class="study-sum">学習ずみ ${seen.size} / ${R.total} ページ（${list.length}件）</p>`;
+      html += `<ul class="study-list">` + list.map(r =>
+        `<li><button class="study-jump" data-page="${r.from}">
+           <span class="study-date">${fmtDate(r.date)}</span>
+           <span class="study-range">${r.from === r.to ? `p.${r.from}` : `p.${r.from}〜p.${r.to}`}</span>
+         </button><button class="icon-btn small study-del" data-id="${r.id}" aria-label="削除">✕</button></li>`
+      ).join('') + `</ul>`;
+    }
   } else if (tab === 'pages') {
     const ro = R.reorder;
     html += `<div class="pg-tools">
@@ -1015,11 +1031,12 @@ function renderPanel() {
   el.panelBody.innerHTML = html;
 
   $('#tocAdd', el.panelBody)?.addEventListener('click', addTocEntry);
+  $('#studyAdd', el.panelBody)?.addEventListener('click', addStudyEntry);
   $('#pgReorderBtn', el.panelBody)?.addEventListener('click', () => {
     R.reorder = R.reorder ? null : { picked: null };
     renderPanel();
   });
-  $$('.toc-jump, .bm-jump', el.panelBody).forEach(btn => {
+  $$('.toc-jump, .bm-jump, .study-jump', el.panelBody).forEach(btn => {
     btn.onclick = () => { gotoPage(+btn.dataset.page, { instant: true }); closePanel(); };
   });
   $$('.pg-cell', el.panelBody).forEach(btn => {
@@ -1032,6 +1049,13 @@ function renderPanel() {
   $$('.toc-del', el.panelBody).forEach(btn => {
     btn.onclick = async () => {
       b.toc.splice(+btn.dataset.i, 1);
+      await Books.put(b);
+      renderPanel();
+    };
+  });
+  $$('.study-del', el.panelBody).forEach(btn => {
+    btn.onclick = async () => {
+      b.study = (b.study || []).filter(r => r.id !== btn.dataset.id);
       await Books.put(b);
       renderPanel();
     };
@@ -1138,6 +1162,35 @@ function addTocEntry() {
     closeModal();
     renderPanel();
     toast('目次に追加しました');
+  };
+}
+
+// ---- 学習記録（いつ・どのページからどのページまでやったか） ----
+function addStudyEntry() {
+  const box = openModal(`
+    <h3 class="modal-title">学習したページを記録</h3>
+    <label class="field"><span>学習した日</span><input id="stDate" type="date" value="${localDate()}"></label>
+    <div class="field-row">
+      <label class="field"><span>はじめのページ</span><input id="stFrom" type="number" inputmode="numeric" min="1" max="${R.total}" value="${R.pageNo}"></label>
+      <label class="field"><span>おわりのページ</span><input id="stTo" type="number" inputmode="numeric" min="1" max="${R.total}" value="${R.pageNo}"></label>
+    </div>
+    <div class="modal-btns">
+      <button class="btn ghost" data-x>キャンセル</button>
+      <button class="btn prime" data-ok>記録</button>
+    </div>`, { sticky: true });
+  box.querySelector('[data-x]').onclick = closeModal;
+  box.querySelector('[data-ok]').onclick = async () => {
+    const date = box.querySelector('#stDate').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { toast('日付を入れてください'); return; }
+    let from = clamp(+box.querySelector('#stFrom').value || R.pageNo, 1, R.total);
+    let to = clamp(+box.querySelector('#stTo').value || from, 1, R.total);
+    if (from > to) [from, to] = [to, from];
+    (R.book.study ||= []).push({ id: uid(), date, from, to });
+    await Books.put(R.book);
+    closeModal();
+    R.panelTab = 'study';
+    openPanel('study');
+    toast('記録しました');
   };
 }
 

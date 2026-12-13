@@ -991,7 +991,7 @@ async function exportBackup() {
     const pages = await Pages.byBook(b.id);
     data.books.push({
       title: b.title, subject: b.subject, pageCount: b.pageCount,
-      toc: b.toc, bookmarks: b.bookmarks, lastPage: b.lastPage,
+      toc: b.toc, bookmarks: b.bookmarks, study: b.study || [], lastPage: b.lastPage,
       strokes: strokes.map(s => ({ pageNo: s.pageNo, list: s.list })),
       notes: await Prefs.get(`notes:${b.id}`, {}),
       texts: pages.filter(p => p.text).map(p => ({ pageNo: p.pageNo, text: p.text, textSource: p.textSource })),
@@ -1031,6 +1031,7 @@ async function importBackup(file) {
     if (bb.notes && Object.keys(bb.notes).length) await Prefs.set(`notes:${match.id}`, bb.notes);
     if (bb.toc?.length) match.toc = bb.toc;
     if (bb.bookmarks?.length) match.bookmarks = bb.bookmarks;
+    if (bb.study?.length) match.study = bb.study;
     if (bb.lastPage) match.lastPage = bb.lastPage;
     await Books.put(match);
     restored++;

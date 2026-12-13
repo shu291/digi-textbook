@@ -104,3 +104,14 @@ export function confirmDlg(msgHtml, { ok = 'OK', cancel = 'キャンセル', dan
     box.querySelector('[data-ok]').onclick = () => { closeModal(); res(true); };
   });
 }
+
+// 端末のローカル日付 'YYYY-MM-DD'（toISOString は UTC なので朝に前日になってしまう）
+export function localDate(d = new Date()) {
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+export function fmtDate(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const w = '日月火水木金土'[new Date(y, m - 1, d).getDay()];
+  return `${y}/${m}/${d}（${w}）`;
+}

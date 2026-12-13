@@ -8,7 +8,9 @@ const GAP_DIST = 7;     // 2回のタップの間の距離（「：」などを�
 const FINGER = { move: 12, dist: 30 }; // 指はぶれるので少し広め
 
 // Safari には Pencil 本体のダブルタップが届かないので、ペン先の2回タップで代わりにする
-export function createPenTap() {
+// opts.finger: { ms, gap } … 指のときだけ「タップとみなす長さ」「2回目までの間」を広げる（計算スペース用）
+export function createPenTap(opts = {}) {
+  const fMs = opts.finger?.ms ?? TAP_MS, fGap = opts.finger?.gap ?? GAP_MS;
   let start = null; // いま触れているペン
   let prev = null;  // 直前のタップ
   return {
@@ -23,8 +25,8 @@ export function createPenTap() {
       const s = start;
       start = null;
       const touch = s?.type === 'touch';
-      if (!s || s.type === 'mouse' || Date.now() - s.t > TAP_MS || s.far > (touch ? FINGER.move : TAP_MOVE)) { prev = null; return null; }
-      if (prev && prev.type === s.type && s.t - prev.end < GAP_MS &&
+      if (!s || s.type === 'mouse' || Date.now() - s.t > (touch ? fMs : TAP_MS) || s.far > (touch ? FINGER.move : TAP_MOVE)) { prev = null; return null; }
+      if (prev && prev.type === s.type && s.t - prev.end < (touch ? fGap : GAP_MS) &&
           Math.hypot(s.x - prev.x, s.y - prev.y) < (touch ? FINGER.dist : GAP_DIST)) {
         const { mark } = prev;
         prev = null;

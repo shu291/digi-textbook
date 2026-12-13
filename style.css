@@ -836,3 +836,5 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .si-chip.on { background: var(--prime); border-color: var(--prime); color: var(--prime-ink); }
 .si-chip.si-add { border-style: dashed; color: var(--sub); font-weight: 700; }
 #reader .rd-top { flex-wrap: wrap; }
+
+.si-chip, .study-jump { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }

@@ -783,6 +783,48 @@ function showUi(show) {
   $('#focusDock').hidden = show;
 }
 
+// 長押し（0.5秒）。指が少し動いたら取り消し。長押しが効いたあとの「離した指のクリック」は無視する
+function onLongPress(node, fn, ms = 500) {
+  let t = null, sx = 0, sy = 0;
+  const cancel = () => clearTimeout(t);
+  node.addEventListener('pointerdown', e => {
+    sx = e.clientX; sy = e.clientY; cancel();
+    t = setTimeout(() => { node.dataset.lp = '1'; navigator.vibrate?.(12); fn(); }, ms);
+  });
+  node.addEventListener('pointermove', e => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 8) cancel(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(ev => node.addEventListener(ev, cancel));
+  node.addEventListener('contextmenu', e => e.preventDefault());
+}
+
+// 長押しメニュー: 範囲・日付を変える / 削除
+function studyMenu(id) {
+  const r = (R.book.study || []).find(x => x.id === id);
+  if (!r) return;
+  const box = openModal(`
+    <h3 class="modal-title">${fmtDate(r.date)}　${rangeLabel(r)}</h3>
+    <div class="menu-list">
+      <button class="menu-item" id="smEdit"><span>範囲・日付を変える</span></button>
+      <button class="menu-item" id="smDel"><span style="color:#c0392b">この記録を削除</span></button>
+    </div>
+    <div class="modal-btns"><button class="btn ghost" data-x>閉じる</button></div>`);
+  box.querySelector('[data-x]').onclick = closeModal;
+  box.querySelector('#smEdit').onclick = () => { closeModal(); addStudyEntry(r); };
+  box.querySelector('#smDel').onclick = async () => {
+    closeModal();
+    const ok = await confirmDlg(`${fmtDate(r.date)}　${rangeLabel(r)} の記録を削除しますか？`, { ok: '削除', danger: true });
+    if (!ok) return;
+    R.book.study = (R.book.study || []).filter(x => x.id !== id);
+    await Books.put(R.book);
+    afterStudyChange();
+    toast('削除しました');
+  };
+}
+
+function afterStudyChange() {
+  renderStudyIndex(); updateHud();
+  if (!el.panel.hidden && R.panelTab === 'study') renderPanel();
+}
+
 // ---- 学習インデックス（上のバーの下。「いつ・どのページをやったか」をページ順の見出しで並べる） ----
 let studySig = '';
 const mdLabel = ymd => { const [, m, d] = ymd.split('-').map(Number); return `${m}/${d}`; };
@@ -796,9 +838,12 @@ function renderStudyIndex() {
   if (sig !== studySig) {
     studySig = sig;
     box.innerHTML = `<button class="si-chip si-add" id="siAdd">＋ 学習を記録</button>` + list.map(r =>
-      `<button class="si-chip" data-from="${r.from}" data-to="${r.to}"><b>${mdLabel(r.date)}</b> ${rangeLabel(r)}</button>`).join('');
-    $('#siAdd', box).onclick = addStudyEntry;
-    $$('.si-chip[data-from]', box).forEach(c => { c.onclick = () => gotoPage(+c.dataset.from, { instant: true }); });
+      `<button class="si-chip" data-id="${r.id}" data-from="${r.from}" data-to="${r.to}"><b>${mdLabel(r.date)}</b> ${rangeLabel(r)}</button>`).join('');
+    $('#siAdd', box).onclick = () => addStudyEntry();
+    $$('.si-chip[data-from]', box).forEach(c => {
+      c.onclick = () => { if (c.dataset.lp) { delete c.dataset.lp; return; } gotoPage(+c.dataset.from, { instant: true }); };
+      onLongPress(c, () => studyMenu(c.dataset.id));
+    });
   }
   // いまのページが入っている記録を目立たせる
   let first = null;
@@ -1032,7 +1077,7 @@ function renderPanel() {
     } else {
       html += `<p class="study-sum">学習ずみ ${seen.size} / ${R.total} ページ（${list.length}件）</p>`;
       html += `<ul class="study-list">` + list.map(r =>
-        `<li><button class="study-jump" data-page="${r.from}">
+        `<li><button class="study-jump" data-id="${r.id}" data-page="${r.from}">
            <span class="study-date">${fmtDate(r.date)}</span>
            <span class="study-range">${r.from === r.to ? `p.${r.from}` : `p.${r.from}〜p.${r.to}`}</span>
          </button><button class="icon-btn small study-del" data-id="${r.id}" aria-label="削除">✕</button></li>`
@@ -1066,7 +1111,8 @@ function renderPanel() {
     renderPanel();
   });
   $$('.toc-jump, .bm-jump, .study-jump', el.panelBody).forEach(btn => {
-    btn.onclick = () => { gotoPage(+btn.dataset.page, { instant: true }); closePanel(); };
+    btn.onclick = () => { if (btn.dataset.lp) { delete btn.dataset.lp; return; } gotoPage(+btn.dataset.page, { instant: true }); closePanel(); };
+    if (btn.classList.contains('study-jump')) onLongPress(btn, () => studyMenu(btn.dataset.id));
   });
   $$('.pg-cell', el.panelBody).forEach(btn => {
     btn.onclick = () => {
@@ -1195,20 +1241,20 @@ function addTocEntry() {
 }
 
 // ---- 学習記録（いつ・どのページからどのページまでやったか） ----
-function addStudyEntry() {
-  // はじめのページは「前回の記録のつづき」（いまのページより前のときだけ）。おわりはいまのページ
+function addStudyEntry(rec = null) {
+  // 新規: はじめのページは「前回の記録のつづき」（いまのページより前のときだけ）。おわりはいまのページ
   const lastEnd = Math.max(0, ...(R.book.study || []).map(r => r.to));
-  const defFrom = lastEnd >= 1 && lastEnd < R.pageNo ? lastEnd + 1 : R.pageNo;
+  const defFrom = rec ? rec.from : (lastEnd >= 1 && lastEnd < R.pageNo ? lastEnd + 1 : R.pageNo);
   const box = openModal(`
-    <h3 class="modal-title">学習したページを記録</h3>
-    <label class="field"><span>学習した日</span><input id="stDate" type="date" value="${localDate()}"></label>
+    <h3 class="modal-title">${rec ? '学習記録を変える' : '学習したページを記録'}</h3>
+    <label class="field"><span>学習した日</span><input id="stDate" type="date" value="${rec ? rec.date : localDate()}"></label>
     <div class="field-row">
       <label class="field"><span>はじめのページ</span><input id="stFrom" type="number" inputmode="numeric" min="1" max="${R.total}" value="${defFrom}"></label>
-      <label class="field"><span>おわりのページ</span><input id="stTo" type="number" inputmode="numeric" min="1" max="${R.total}" value="${R.pageNo}"></label>
+      <label class="field"><span>おわりのページ</span><input id="stTo" type="number" inputmode="numeric" min="1" max="${R.total}" value="${rec ? rec.to : R.pageNo}"></label>
     </div>
     <div class="modal-btns">
       <button class="btn ghost" data-x>キャンセル</button>
-      <button class="btn prime" data-ok>記録</button>
+      <button class="btn prime" data-ok>${rec ? '変更' : '記録'}</button>
     </div>`, { sticky: true });
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('[data-ok]').onclick = async () => {
@@ -1217,13 +1263,13 @@ function addStudyEntry() {
     let from = clamp(+box.querySelector('#stFrom').value || R.pageNo, 1, R.total);
     let to = clamp(+box.querySelector('#stTo').value || from, 1, R.total);
     if (from > to) [from, to] = [to, from];
-    (R.book.study ||= []).push({ id: uid(), date, from, to });
+    if (rec) Object.assign(rec, { date, from, to });
+    else (R.book.study ||= []).push({ id: uid(), date, from, to });
     await Books.put(R.book);
     closeModal();
-    renderStudyIndex();
-    updateHud();
-    if (!el.panel.hidden) { R.panelTab = 'study'; openPanel('study'); }
-    toast('記録しました');
+    afterStudyChange();
+    if (!rec && !el.panel.hidden) { R.panelTab = 'study'; openPanel('study'); }
+    toast(rec ? '変更しました' : '記録しました');
   };
 }
 

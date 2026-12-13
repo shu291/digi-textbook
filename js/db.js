@@ -78,13 +78,22 @@ function metaSig(b) {
 export const Books = {
   get: id => dbGet('books', id),
   all: () => dbAll('books'),
-  put: b => {
+  async put(b) {
     const sig = metaSig(b);
     if (b.metaSig !== sig) {
       b.metaAt = b.metaSig === undefined ? (b.metaAt || 0) : Date.now();
       b.metaSig = sig;
     }
-    return dbPut('books', b);
+    try {
+      return await dbPut('books', b);
+    } catch (e) {
+      // iPhone では、保存済みの表紙の画像データが壊れていて、本の記録ごと書き戻せなくなることがある
+      // （"Error preparing Blob/File data to be stored in object store"）。表紙だけ外して保存し、
+      // 表紙は本棚を開いたときに1ページ目から作り直す。
+      if (!b.cover || !/blob|file data/i.test(String(e?.message))) throw e;
+      delete b.cover;
+      return dbPut('books', b);
+    }
   },
   async remove(id) {
     await dbDelByBook('images', id);

@@ -19,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.44'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.45'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -273,6 +273,27 @@ function renderSubjectBar(books) {
   });
 }
 
+// 表紙が無い本（壊れた表紙を外した本など）の表紙を、1ページ目から作り直す。1回の起動で1冊につき1回だけ試す
+const coverTried = new Set();
+async function repairCovers(books) {
+  let fixed = 0;
+  for (const b of books) {
+    if (b.cover || b.coverCustom || coverTried.has(b.id)) continue;
+    coverTried.add(b.id);
+    try {
+      const rec = await Images.get(b.id, 1);
+      if (!rec?.blob) continue;
+      const fresh = await Books.get(b.id);
+      if (!fresh || fresh.cover) continue;
+      fresh.cover = await makeCoverBlob(rec.blob);
+      await Books.put(fresh);
+      const u = coverUrls.get(b.id); if (u) { URL.revokeObjectURL(u); coverUrls.delete(b.id); }
+      fixed++;
+    } catch (e) { console.warn('表紙を作り直せませんでした', b.title, e); }
+  }
+  return fixed;
+}
+
 async function renderShelf() {
   const grid = $('#bookGrid');
   const books = (await Books.all()).sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0));
@@ -334,6 +355,7 @@ async function renderShelf() {
       openBook(id);
     };
   });
+  repairCovers(books).then(n => { if (n) renderShelf(); });
   $$('.book-menu', grid).forEach(btn => {
     btn.onclick = async e => {
       e.stopPropagation();

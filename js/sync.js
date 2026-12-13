@@ -20,7 +20,10 @@ function hash(s) {
   h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
-export const bookKey = b => hash(`${b.title}\n${b.pageCount}`);
+// 見た目が同じでも内部の文字が違うタイトル（濁点が「か+゛」と「が」など。Mac のファイル名で起きる）を同じに扱う
+const norm = s => String(s ?? '').normalize('NFC').trim();
+const nameKey = (title, pageCount) => `${norm(title)}\n${pageCount}`;
+export const bookKey = b => hash(nameKey(b.title, b.pageCount));
 
 const MAX_STROKE_BYTES = 900 * 1024; // Firestore の 1 ドキュメント上限(1MiB)より少し手前
 
@@ -65,10 +68,21 @@ export async function syncAll(be, { pull = true, onProgress } = {}) {
 
   for (let i = 0; i < books.length; i++) {
     const b = books[i];
-    const key = b.syncKey || bookKey(b); // ページを足してページ数が変わっても、同じ本として扱い続ける
+    // どのクラウドの本と結ぶか。ページを足してページ数が変わっても、いちど結んだ本は同じ本として扱い続ける。
+    // ただし「同じタイトル・同じページ数」のクラウドの本が複数あるとき（端末ごとに別々に作られてしまった分）は、
+    // キーがいちばん小さい1つに全端末でそろえる（どの端末も同じ答えになるので、1つに収束する）。
+    const own = b.syncKey || bookKey(b);
+    const sameName = [...remote].filter(([, d]) => nameKey(d.title, d.pageCount) === nameKey(b.title, b.pageCount)).map(([k]) => k);
+    const existing = [own, bookKey(b), ...sameName].filter(k => remote.has(k));
+    const key = existing.length ? existing.sort()[0] : own;
     if (seen.has(key)) continue; // 同じ名前・同じページ数の本が2冊あるときは先の1冊だけ
     seen.add(key);
     onProgress?.(i + 1, books.length, b.title);
+    if (b.syncKey && b.syncKey !== key) {
+      // 結び先が変わった → 向こうの中身と合流させるため、「いつ変えたか不明」に戻す
+      b.metaAt = 0; await Prefs.putRaw(`notesAt:${b.id}`, 0);
+      b.syncKey = key; await Books.put(b);
+    }
     const row = { title: b.title, pageCount: b.pageCount, inCloud: remote.has(key) };
     stat.books.push(row);
     try {

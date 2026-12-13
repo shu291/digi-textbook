@@ -19,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.41'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.42'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -941,9 +941,16 @@ let lastPushAt = 0;
 
 // ログイン済みなら、起動時に1回「取りこみ＋送信」。アプリを閉じる/隠すときに「送信だけ」。
 async function setupAutoSync() {
-  if (!cloudConfigured() || !(await Prefs.get('syncOn', false))) return;
+  if (!cloudConfigured()) return;
+  const pendingLogin = await Prefs.get('syncPending', false); // ログイン画面から戻ってきた直後
+  if (!pendingLogin && !(await Prefs.get('syncOn', false))) return;
   try {
-    if (!(await waitUser())) return;
+    const user = await waitUser();
+    if (pendingLogin) {
+      await Prefs.set('syncPending', false);
+      if (user) { await Prefs.set('syncOn', true); toast(`✅ ログインしました（${user.email || user.displayName}）`, 5000); }
+    }
+    if (!user) return;
     const r = await runSync({ pull: true, quiet: true });
     if (r?.pulled) await renderShelf();
   } catch (e) { console.warn('自動同期できませんでした', e); }
@@ -982,7 +989,8 @@ function syncCardHtml(user, lastAt) {
   }
   const when = lastAt ? new Date(lastAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'まだ';
   return `<div class="setting-card"><b>他の端末と同期</b>
-    <div class="setting-row"><span>${escapeHtml(user.email || user.displayName || 'ログイン中')}</span><small>最終: ${when}</small></div>
+    <div class="setting-row"><span>✅ ログイン中: ${escapeHtml(user.email || user.displayName || '')}</span></div>
+    <div class="setting-row"><small>最後に同期: ${when}</small></div>
     <div class="modal-btns left">
       <button class="btn prime" id="stSyncNow">いま同期</button>
       <button class="btn ghost" id="stSignOut">ログアウト</button>
@@ -1039,12 +1047,16 @@ async function openSettings() {
   box.querySelector('#stSignIn')?.addEventListener('click', async () => {
     try {
       const pending = signIn(); // 押した直後に呼ぶ（間に await を挟まない）
+      Prefs.set('syncPending', true); // 別ページへ移る方式のとき、戻ってきたあとに続きをやるための印
       toast('ログイン画面を開いています…', 4000);
       await pending;
-      if (!(await waitUser())) return;
+      const user = await waitUser();
+      if (!user) return;
       await Prefs.set('syncOn', true);
-      toast('同期しています…', 8000);
-      await runSync({ pull: true });
+      await Prefs.set('syncPending', false);
+      toast(`✅ ログインしました（${user.email || user.displayName}）。同期しています…`, 8000);
+      await runSync({ pull: true, quiet: true });
+      toast(`✅ ログインして同期しました（${user.email || user.displayName}）`, 5000);
       await renderShelf();
       closeModal(); openSettings();
     } catch (err) { toast(`ログインできませんでした: ${err?.code || err?.message || err}`, 6000); }

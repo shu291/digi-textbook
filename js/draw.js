@@ -241,13 +241,42 @@ function hitStroke(s, nx, ny, margin) {
   return distToStroke(s, nx, ny, aspect) <= (s.size / 2 + margin);
 }
 
+// マーカーの線から (nx,ny) のまわりだけを抜いて、残った部分を別々の線にして返す
+function cutStroke(s, nx, ny) {
+  const aspect = cur.h / cur.w;
+  const r = s.size / 2 + 0.008;
+  const dense = [];                       // 点がまばらな線は間を補ってから切る（すきまなく消える）
+  for (let i = 0; i < s.pts.length; i++) {
+    const b = s.pts[i];
+    if (i > 0) {
+      const a = s.pts[i - 1];
+      const n = Math.ceil(Math.hypot(b[0] - a[0], (b[1] - a[1]) * aspect) / (r / 2));
+      for (let k = 1; k < n; k++) dense.push([a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n]);
+    }
+    dense.push(b);
+  }
+  const out = []; let run = [];
+  const flush = () => { if (run.length >= 2) out.push({ ...s, id: uid(), pts: run }); run = []; };
+  for (const q of dense) {
+    if (Math.hypot(q[0] - nx, (q[1] - ny) * aspect) <= r) flush(); else run.push(q);
+  }
+  flush();
+  return out;
+}
+
 export function eraseAt(nx, ny) {
   if (!cur) return;
   for (let i = cur.list.length - 1; i >= 0; i--) {
     const s = cur.list[i];
     if (hitStroke(s, nx, ny, 0.008)) {
-      cur.list.splice(i, 1);
-      pushUndo({ type: 'del', stroke: s, index: i });
+      if (s.tool === 'marker') { // マーカーは当たったところだけ塗りつぶすように消す（線を分ける）
+        const pieces = cutStroke(s, nx, ny);
+        cur.list.splice(i, 1, ...pieces);
+        pushUndo({ type: 'split', stroke: s, index: i, pieces });
+      } else {
+        cur.list.splice(i, 1);
+        pushUndo({ type: 'del', stroke: s, index: i });
+      }
       scheduleRedraw();
       return;
     }
@@ -275,7 +304,11 @@ export function undo() {
 
 function revert(op) {
   if (op.type === 'add') cur.list = cur.list.filter(s => s !== op.stroke);
-  else {
+  else if (op.type === 'split') {
+    const at = Math.max(0, cur.list.indexOf(op.pieces[0] ?? null));
+    cur.list = cur.list.filter(s => !op.pieces.includes(s));
+    cur.list.splice(Math.min(op.pieces.length ? at : op.index, cur.list.length), 0, op.stroke);
+  } else {
     const items = op.type === 'scrub' ? op.items : [op]; // items は番号の小さい順
     for (const { stroke, index } of items) cur.list.splice(Math.min(index, cur.list.length), 0, stroke);
   }
@@ -285,7 +318,11 @@ export function redo() {
   if (!canRedo()) return;
   const op = cur.redo.pop();
   if (op.type === 'add') cur.list.push(op.stroke);
-  else {
+  else if (op.type === 'split') {
+    const at = cur.list.indexOf(op.stroke);
+    cur.list = cur.list.filter(s => s !== op.stroke);
+    cur.list.splice(Math.max(0, at), 0, ...op.pieces);
+  } else {
     const gone = op.type === 'scrub' ? op.items.map(i => i.stroke) : [op.stroke];
     cur.list = cur.list.filter(s => !gone.includes(s));
   }

@@ -1,7 +1,7 @@
 // 復習の画面: 囲んだ問題の所だけを映して、期限の来たものから1問ずつ出す
 import { Books, Images } from './db.js';
 import { loadCalc, openCalc, closeCalc, isCalcOpen } from './calc.js';
-import { INTERVALS, histHtml, deleteMissNote, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
+import { INTERVALS, histHtml, recentHtml, deleteMissNote, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
 import { $, escapeHtml, toast, confirmDlg } from './util.js';
 
 const R = {
@@ -158,7 +158,8 @@ async function next() {
   el.meta.innerHTML = `
     <span class="mc-dots">${INTERVALS.map((_, i) => `<i class="${i < note.step ? 'on' : ''}"></i>`).join('')}</span>
     <span>${escapeHtml(note.ref.bookTitle)}</span>
-    ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}`;
+    ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}
+    ${recentHtml(note)}`;
   labelButtons(item);
   el.main.innerHTML = '';
   el.ans.hidden = !(note.answer || note.explain || note.memo || (note.history || []).length);

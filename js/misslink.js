@@ -86,6 +86,14 @@ export async function addMissFromBook(book, pageUid, rect, cause, extra = {}) {
   return note;
 }
 
+// 直近の結果を「○ きのう ／ × 3日前」のように並べる（新しい順・最大 n 件）
+export function recentHtml(note, n = 3) {
+  const h = [...(note.history || [])].reverse().slice(0, n);
+  if (!h.length) return '';
+  const ago = at => { const d = Math.round((startOfDay() - startOfDay(at)) / DAY); return d <= 0 ? 'きょう' : d === 1 ? 'きのう' : `${d}日前`; };
+  return `<span class="mc-recent">${h.map(x => `<span class="mc-res ${x.ok ? 'ok' : 'ng'}">${x.ok ? '○' : '×'}<small>${ago(x.at)}</small></span>`).join('')}</span>`;
+}
+
 // 解いた記録: いつ・何分で・できたか（新しい順）
 const secText = s => (s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 60 ? `${s % 60}秒` : ''}`);
 export function histHtml(note) {

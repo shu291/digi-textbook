@@ -876,3 +876,8 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .rv-lab { display: block; margin: 4px 0; color: var(--sub); }
 .rv-memo { margin: 10px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(208,86,59,.1); font-size: 14px; white-space: pre-wrap; }
 .rv-memo small { display: block; color: var(--sub); font-size: 11.5px; }
+
+.rv-textpane { padding: 14px; display: flex; flex-direction: column; gap: 14px; }
+.rv-atext { padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--line, #ddd); }
+.rv-atext small { display: block; margin-bottom: 4px; color: var(--sub); font-weight: 700; }
+.rv-atext div { white-space: pre-wrap; font-size: 16px; line-height: 1.7; }

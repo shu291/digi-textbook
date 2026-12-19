@@ -257,7 +257,7 @@ async function syncMiss(be, b, key, rdoc, pull, patch, stat, row) {
     const at = n.updatedAt || lastHist(n) || n.createdAt || Date.now();
     if (!n.updatedAt) { n.updatedAt = at; await putMissNoteRaw(n); }
     await be.setMiss(key, n.id, {
-      id: n.id, createdAt: n.createdAt || at, subject: n.subject || '', cause: n.cause || '', unit: n.unit || '', memo: n.memo || '',
+      id: n.id, createdAt: n.createdAt || at, subject: n.subject || '', cause: n.cause || '', unit: n.unit || '', memo: n.memo || '', answer: n.answer || '', explain: n.explain || '',
       step: n.step || 0, dueAt: n.dueAt ?? null, mastered: !!n.mastered, history: n.history || [],
       rect: n.ref.rect, detail: n.ref.detail && byUid.get(n.ref.detail.pageUid) ? { pageNo: byUid.get(n.ref.detail.pageUid), rect: n.ref.detail.rect } : null, pageNo, bookTitle: b.title, updatedAt: at,
     });
@@ -277,7 +277,7 @@ async function syncMiss(be, b, key, rdoc, pull, patch, stat, row) {
     }
     const note = {
       ...(cur || { qImg: null, aImg: null }),
-      id, createdAt: d.createdAt, subject: d.subject, cause: d.cause, unit: d.unit, memo: d.memo,
+      id, createdAt: d.createdAt, subject: d.subject, cause: d.cause, unit: d.unit, memo: d.memo, answer: d.answer || '', explain: d.explain || '',
       step: d.step, dueAt: d.dueAt, mastered: d.mastered, history: d.history || [], updatedAt: d.updatedAt,
       ref: { ...(cur?.ref || {}), app: 'digi-textbook', bookId: b.id, bookTitle: b.title, pageUid: page.uid, rect: d.rect, detail: undefined },
     };

@@ -142,6 +142,7 @@ export function closeReader() {
   // 見た目は押した瞬間に本棚へ切り替える（保存・後始末は裏で続ける）
   closeCalc();
   R.missMode = false;
+  applyTopBar();
   el.missBtn?.classList.remove('active');
   document.body.classList.remove('reading');
   setThemeColor(null);
@@ -787,9 +788,14 @@ function bindUi() {
   $('#panelClose').onclick = closePanel;
 }
 
+// 上のバーは、バーを隠しているときと、ミス登録のときは出さない（ページの上のほうを囲めなくなるため）
+function applyTopBar() {
+  el.head.classList.toggle('hidden-bar', !R.uiVisible || R.missMode);
+}
+
 function showUi(show) {
   R.uiVisible = show;
-  el.head.classList.toggle('hidden-bar', !show);
+  applyTopBar();
   el.foot.classList.toggle('hidden-bar', !show);
   // バーを隠している間は、戻す用の小さなボタンだけ出す
   document.body.classList.toggle('focus-mode', !show);
@@ -917,7 +923,7 @@ function setTool(tool) {
   R.eraserOnce = false;
   drawState.tool = tool;
   if (['pen', 'marker', 'memo'].includes(tool)) lastDrawTool = tool;
-  if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); }
+  if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); applyTopBar(); }
   $$('#rdFoot [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
   renderSubTools();
 }
@@ -932,6 +938,7 @@ function setMissMode(on) {
     el.missBtn?.classList.add('active');
     toast('まちがえた問題を四角く囲んでね');
   }
+  applyTopBar();
 }
 
 // 書きこみツールの引き出し（ふだんは収納して主要ボタンを見せる）
@@ -1612,7 +1619,7 @@ async function openReaderMenu() {
         <li><b>暗記マーカー</b>（緑）で答えを塗る → <b>赤シート</b>ボタンで隠す → タップでめくれる</li>
         <li><b>検索</b>：虫めがねボタン。スキャンした本は先に「文字認識」を実行してね</li>
         <li><b>バーを隠す</b>：画面の真ん中をタップ／書きこみツールの［⛶］で、教科書だけの画面に（右下の小さなボタンで戻る）</li>
-        <li><b>白紙コピー</b>：右の［＋］かメニューで、そのページの何も書いていないコピーを足せます。<b>指で上下にスワイプ</b>すると、元のページとコピーを切り替え。コピー上のミス登録も、元のページの同じ場所になります</li>
+        <li><b>白紙コピー</b>：上の帯の［＋コピー］かメニューで、そのページの何も書いていないコピーを足せます。<b>指で上下にスワイプ</b>すると、元のページとコピーを切り替え。コピー上のミス登録も、元のページの同じ場所になります</li>
         <li><b>Goodnotesに送る</b>：⋯メニュー →「Goodnotesなどに送る」</li>
       </ul>
       <div class="modal-btns"><button class="btn prime" data-x>OK</button></div>`)
@@ -1972,7 +1979,7 @@ function swipeLayer(dir) {
   const copies = R.pageMeta.get(R.pageNo)?.copies || 0;
   const next = R.layer + dir;
   if (next < 0) { toast('これが元のページです'); return; }
-  if (next > copies) { toast(copies ? 'いちばん下です（右の［＋］で白紙コピーを足せます）' : '白紙コピーはまだありません（右の［＋］で作れます）'); return; }
+  if (next > copies) { toast(copies ? 'いちばん下です（上の帯の［＋コピー］で白紙コピーを足せます）' : '白紙コピーはまだありません（上の帯の［＋コピー］で作れます）'); return; }
   setLayer(next);
 }
 

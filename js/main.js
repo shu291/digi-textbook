@@ -11,7 +11,7 @@ import { openClaudeImport, copyPrompt } from './claudeimport.js';
 import { openTodaySend } from './todaysend.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, deleteMissNote, noteCropUrl,
-  INTERVALS, daysUntil, today, startOfDay,
+  INTERVALS, daysUntil, today, startOfDay, recentHtml,
 } from './misslink.js';
 import {
   $, $$, SUBJECTS, subjectOf, escapeHtml, fmtBytes, toast, clamp,
@@ -21,7 +21,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.67'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.68'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -209,6 +209,7 @@ async function renderMissView() {
           <span class="mc-dots">${INTERVALS.map((_, i) => `<i class="${i < n.step ? 'on' : ''}"></i>`).join('')}</span>
           ${n.cause && n.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(n.cause)}</span>` : ''}
           ${lastSec(n) ? `<span class="mc-tag">前回 ${fmtSec(lastSec(n))}</span>` : ''}
+          ${recentHtml(n)}
           <span class="mc-due">${dueLabel(n)}</span>
         </span>
       </span>

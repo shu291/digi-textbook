@@ -910,3 +910,8 @@ select.miss-memo { padding: 8px; }
 .ts-book small { margin-left: 8px; color: var(--sub); }
 .ts-chips { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 13px; }
 .ts-chips label { display: inline-flex; align-items: center; gap: 4px; }
+
+.mc-recent { display: inline-flex; gap: 6px; align-items: center; }
+.mc-res { display: inline-flex; align-items: baseline; gap: 2px; font-weight: 800; font-size: 13px; }
+.mc-res small { font-weight: 500; font-size: 10.5px; color: var(--sub); }
+.mc-res.ok { color: #2e8b57; } .mc-res.ng { color: #d0563b; }

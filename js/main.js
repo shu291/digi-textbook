@@ -7,6 +7,7 @@ import { cloudConfigured, preloadCloud, waitUser, signIn, signOut, makeBackend }
 import { syncAll } from './sync.js';
 import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
+import { openClaudeImport, copyPrompt } from './claudeimport.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, deleteMissNote, noteCropUrl,
   INTERVALS, daysUntil, today, startOfDay,
@@ -19,7 +20,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.62'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.63'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -143,6 +144,18 @@ let missSubject = null; // 復習で見ている教科（'all' はぜんぶ）
 
 const lastSec = n => [...(n.history || [])].reverse().find(h => h.sec)?.sec || 0;
 
+const claudeBar = `<div class="ci-bar">
+  <button class="btn" id="ciImport">Claudeから取りこむ</button>
+  <button class="btn ghost" id="ciPrompt">指示文をコピー</button></div>`;
+function bindClaudeBar(wrap) {
+  $('#ciImport', wrap).onclick = openClaudeImport;
+  $('#ciPrompt', wrap).onclick = copyPrompt;
+}
+window.addEventListener('start-review', e => {
+  const notes = e.detail?.notes || [];
+  if (notes.length) openReview(notes, { practice: true });
+});
+
 async function renderMissView() {
   const wrap = $('#missView');
   let all = [];
@@ -154,7 +167,9 @@ async function renderMissView() {
         <h2>まちがえた問題がここに戻ってくる</h2>
         <p>教科書を開いて、まちがえた問題を <b>✗ボタン → 四角く囲んで登録</b>。<br>
         1→3→7→16→35日の間隔で、ここに復習として出てきます。</p>
-      </div>`;
+      </div>
+      ${claudeBar}`;
+    bindClaudeBar(wrap);
     updateMissBadge(0);
     return;
   }
@@ -205,6 +220,7 @@ async function renderMissView() {
     : waiting ? `<button class="btn rv-start" id="rvStart">先に練習する（${waiting}問・予定は進まない）</button>` : '';
 
   wrap.innerHTML = `
+    ${claudeBar}
     ${sjBar}
     ${start}
     <p class="rv-plan">あした ${within(1)}問 ・ 7日以内 ${within(7)}問 ・ 定着 ${done.length}問<br>
@@ -240,6 +256,7 @@ async function renderMissView() {
       renderMissView();
     };
   });
+  bindClaudeBar(wrap);
   const startBtn = $('#rvStart');
   if (startBtn) startBtn.onclick = () => openReview(due.length ? due : later, { practice: !due.length });
   updateMissBadge(everyDue);

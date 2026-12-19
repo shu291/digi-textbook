@@ -892,3 +892,14 @@ button.rv-timer { font-family: inherit; color: inherit; cursor: pointer; }
 .rv-hist li b { min-width: 70px; }
 .rv-hist li i { font-style: normal; font-size: 12px; }
 .rv-hist li i.ok { color: #2e8b57; } .rv-hist li i.ng { color: #d0563b; }
+
+/* Claudeから取りこむ */
+.ci-bar { display: flex; gap: 8px; margin: 0 0 12px; flex-wrap: wrap; }
+.ci-list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow: auto; margin: 8px 0; }
+.ci-row { display: flex; gap: 10px; align-items: center; padding: 6px; border: 1px solid var(--line, #ccc); border-radius: 10px; }
+.ci-row.bad { opacity: .55; }
+.ci-img { width: 120px; flex: none; }
+.ci-img img { width: 100%; max-height: 80px; object-fit: contain; background: #fff; border-radius: 6px; }
+.ci-body { display: flex; flex-direction: column; gap: 3px; font-size: 13px; min-width: 0; }
+.ci-bad { color: #d0563b; }
+select.miss-memo { padding: 8px; }

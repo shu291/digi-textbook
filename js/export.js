@@ -88,5 +88,19 @@ export async function makePdf(bookId, items, onProgress) {
   return buildPdf(pages);
 }
 
+// ファイル名でページを見分けられるようにする（例: 理科_ページ12-14,20,21コピー1.pdf）
+export function pdfName(title, items) {
+  const parts = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.l) { parts.push(`${it.p}コピー${it.l}`); continue; }
+    let j = i;
+    while (j + 1 < items.length && !items[j + 1].l && items[j + 1].p === items[j].p + 1) j++;
+    parts.push(j > i ? `${it.p}-${items[j].p}` : `${it.p}`);
+    i = j;
+  }
+  return `${title}_ページ${parts.join(',')}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+}
+
 export const canShareFiles = file =>
   typeof navigator.share === 'function' && !!navigator.canShare?.({ files: [file] });

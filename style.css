@@ -903,3 +903,10 @@ button.rv-timer { font-family: inherit; color: inherit; cursor: pointer; }
 .ci-body { display: flex; flex-direction: column; gap: 3px; font-size: 13px; min-width: 0; }
 .ci-bad { color: #d0563b; }
 select.miss-memo { padding: 8px; }
+
+/* きょうの分をまとめて送る */
+.ts-list { display: flex; flex-direction: column; gap: 10px; max-height: 36vh; overflow: auto; margin: 8px 0; }
+.ts-book { padding: 8px 10px; border: 1px solid var(--line, #ccc); border-radius: 10px; }
+.ts-book small { margin-left: 8px; color: var(--sub); }
+.ts-chips { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 13px; }
+.ts-chips label { display: inline-flex; align-items: center; gap: 4px; }

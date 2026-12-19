@@ -21,7 +21,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.65'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.66'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -148,10 +148,12 @@ const lastSec = n => [...(n.history || [])].reverse().find(h => h.sec)?.sec || 0
 const claudeBar = `<div class="ci-bar">
   <button class="btn" id="ciImport">Claudeから取りこむ</button>
   <button class="btn ghost" id="ciPrompt">指示文をコピー</button>
+  <button class="btn ghost" id="ciProject">Project用の設定文をコピー</button>
   <button class="btn" id="ciToday">きょうの分をまとめて送る</button></div>`;
 function bindClaudeBar(wrap) {
   $('#ciImport', wrap).onclick = openClaudeImport;
-  $('#ciPrompt', wrap).onclick = copyPrompt;
+  $('#ciPrompt', wrap).onclick = () => copyPrompt('pdf');
+  $('#ciProject', wrap).onclick = () => copyPrompt('project');
   $('#ciToday', wrap).onclick = openTodaySend;
 }
 window.addEventListener('start-review', e => {

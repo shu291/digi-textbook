@@ -4,7 +4,7 @@ import { addMissFromBook, bookMissNotes, cropRect, CAUSES } from './misslink.js'
 import { $, $$, escapeHtml, toast, openModal, closeModal, uid } from './util.js';
 
 // Claude に貼る指示文
-export const CLAUDE_PROMPT = `添付のPDFは、私が問題集に書きこんだページです。私が書いた答えがまちがっている問題を探して、復習アプリに取りこむための文章を作ってください。
+const PDF_PART = `添付のPDFは、私が問題集に書きこんだページです。私が書いた答えがまちがっている問題を探して、復習アプリに取りこむための文章を作ってください。
 
 【PDFの読み方】
 ・ファイル名の「ページ」のあとの数字が、アプリ上のページ番号です。PDFの中のページは、その並び順どおりに入っています。
@@ -15,7 +15,9 @@ export const CLAUDE_PROMPT = `添付のPDFは、私が問題集に書きこん�
 【探すもの】
 ×印、赤で直した跡、消して書き直した跡など、私がまちがえたとわかる問題だけ。迷うものは入れない。
 
-【返し方】
+`;
+
+const SPEC = `【返し方】
 下の形のJSONだけを、コードブロック1つで返してください（前置きや説明はいりません）。
 
 {
@@ -43,15 +45,30 @@ export const CLAUDE_PROMPT = `添付のPDFは、私が問題集に書きこん�
 ・memo … まちがえた理由を一言
 ・answer … 正しい答えと、短い解説（わかる範囲で）`;
 
-export async function copyPrompt() {
+export const CLAUDE_PROMPT = PDF_PART + SPEC;
+
+
+// Claudeのプロジェクトの指示（メモリ）に1回入れておく文。あとは「指示文を書いて」と言うだけで返してくれる
+export const PROJECT_PROMPT = `【復習アプリへの取りこみルール】
+私が「指示文を書いて」と言ったら、この会話で扱った、私がまちがえた問題を全部、下の形のJSONにして返してください。返事はコードブロック1つだけにして、前置きや説明は書かないでください。
+
+・私が送ったPDF（や画像）のファイル名の「ページ」のあとの数字が、アプリ上のページ番号です。PDFの中の並び順は、その数字の並びどおりです（例: 「理科_ページ12-14,20.pdf」→ 12・13・14・20ページ。「21コピー1」はそのページの白紙コピーで、場所は元と同じ）。
+・ファイル名の「_ページ」より前が本のタイトルです。
+・この会話で説明した答えと解説は、answer に入れてください。
+・場所（rect）は、送られた画像を見直して、できるだけ正確に出してください。自信がないものは入れないでください。
+
+`+SPEC;
+
+export async function copyPrompt(kind = 'pdf') {
+  const text = kind === 'project' ? PROJECT_PROMPT : CLAUDE_PROMPT;
   try {
-    await navigator.clipboard.writeText(CLAUDE_PROMPT);
+    await navigator.clipboard.writeText(text);
   } catch {
     const t = document.createElement('textarea');
-    t.value = CLAUDE_PROMPT; document.body.appendChild(t); t.select();
+    t.value = text; document.body.appendChild(t); t.select();
     try { document.execCommand('copy'); } finally { t.remove(); }
   }
-  toast('指示文をコピーしました。PDFと一緒にClaudeに貼ってね');
+  toast(kind === 'project' ? '設定文をコピーしました。Claudeのプロジェクトの指示に貼ってね' : '指示文をコピーしました。PDFと一緒にClaudeに貼ってね');
 }
 
 // ---- 貼られた文章を読む（コードブロックや前置きがついていてもOK） ----

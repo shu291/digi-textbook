@@ -182,9 +182,20 @@ async function showQuestion() {
     return;
   }
   R.urls.push(url);
+  // くわしい問題文（別の枠）があれば、問題の上に並べる
+  let detailHtml = '';
+  const dt = note.ref.detail;
+  if (dt) {
+    const dn = await resolvePage(note.ref.bookId, dt.pageUid);
+    const du = dn ? await cropRect(note.ref.bookId, dn, dt.rect, 1600) : '';
+    if (token !== R.token || R.view != null) { if (du) URL.revokeObjectURL(du); return; }
+    if (du) { R.urls.push(du); detailHtml = `<div class="rv-detail"><small>くわしい問題文</small><img src="${du}" alt="くわしい問題文"></div>`; }
+  }
   resetZoom();
-  el.main.innerHTML = `<div class="rv-q"><img src="${url}" alt="問題"></div>`;
+  el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題">${memoHtml(note)}</div>`;
 }
+
+const memoHtml = note => note.memo ? `<p class="rv-memo"><small>まちがえた理由</small>${escapeHtml(note.memo)}</p>` : '';
 
 // 答え合わせ用: ページ全体。解答が後ろのページにあるときは前後にめくれる
 async function showPage(pageNo) {

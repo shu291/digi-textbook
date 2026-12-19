@@ -8,7 +8,7 @@ import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
 import {
   CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
-  resolvePage, cropRect, deleteMissNote, clearCropCache, daysUntil,
+  resolvePage, cropRect, deleteMissNote, putMissNote, clearCropCache, daysUntil,
 } from './misslink.js';
 import { uid } from './util.js';
 import { makePdf, canShareFiles } from './export.js';
@@ -33,6 +33,7 @@ const R = {
   open: false,
   reorder: null, // 並べ替えモード: { picked: pageNo|null }
   pencil: 'pen',          // 道具を開いていないときの Apple Pencil（'pen' | 'eraser'）
+  missPending: null,      // 「くわしい問題文」を囲んでいる途中の登録内容
   missMode: false,        // ✗ミス登録モード（ドラッグで範囲を囲む）
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
   notes: new Map(),       // pageNo -> [{id,x,y,text,color}]（付箋）
@@ -930,6 +931,7 @@ function setTool(tool) {
 
 function setMissMode(on) {
   R.missMode = on;
+  R.missPending = null;
   el.missBtn?.classList.toggle('active', on);
   if (on) {
     if (drawState.sheetMode) setSheet(false);
@@ -1352,37 +1354,73 @@ async function finishMissRect(g) {
   const w = Math.abs(g.cur.x - g.start.x), h = Math.abs(g.cur.y - g.start.y);
   if (w < 0.04 || h < 0.02) { toast('もう少し大きく囲んでね'); return; }
   const rect = [x, y, w, h];
-  const pageNo = R.pageNo;
+  const pending = R.missPending;
+  if (pending) {
+    // 「くわしい問題文」の枠を囲み終わった → 登録画面にもどる
+    R.missPending = null;
+    const page = await Pages.get(R.book.id, R.pageNo);
+    if (!page.uid) { page.uid = uid(); await Pages.put(page); }
+    pending.detail = { pageUid: page.uid, rect };
+    openMissDialog(pending);
+    return;
+  }
+  openMissDialog({ rect, pageNo: R.pageNo, cause: null, memo: '', detail: null });
+}
+
+async function openMissDialog(st) {
+  const { rect, pageNo } = st;
   const url = await cropRect(R.book.id, pageNo, rect, 640);
-  let cause = null;
+  let durl = '';
+  if (st.detail) {
+    const dn = await resolvePage(R.book.id, st.detail.pageUid);
+    durl = dn ? await cropRect(R.book.id, dn, st.detail.rect, 640) : '';
+  }
   const box = openModal(`
     <h3 class="modal-title">ミスノートに登録</h3>
     ${url ? `<div class="miss-prev"><img src="${url}" alt="問題の切り抜き"></div>` : ''}
+    <div class="field"><span>くわしい問題文（なくてもOK）</span>
+      ${durl ? `<div class="miss-prev"><img src="${durl}" alt="くわしい問題文"></div>` : ''}
+      <div class="miss-detail-btns">
+        <button class="btn ghost" id="mdPick">${st.detail ? '囲みなおす' : '＋ くわしい問題文を囲む'}</button>
+        ${st.detail ? '<button class="btn ghost" id="mdDel">はずす</button>' : ''}
+      </div>
+      <small class="miss-hint">大問の説明や用語の定義など。教科書の上には印をつけず、復習のときだけ問題の上に出ます。</small>
+    </div>
     <div class="field"><span>まちがえた原因（えらばなくてもOK）</span>
       <div class="subject-picker">${CAUSES.map(c =>
-        `<button class="subject-opt" data-c="${escapeHtml(c)}" style="--sc:#d0563b">${escapeHtml(c)}</button>`).join('')}</div>
+        `<button class="subject-opt${c === st.cause ? ' active' : ''}" data-c="${escapeHtml(c)}" style="--sc:#d0563b">${escapeHtml(c)}</button>`).join('')}</div>
+    </div>
+    <div class="field"><span>理由・メモ（自由に書けます）</span>
+      <textarea id="mMemo" class="miss-memo" rows="3" placeholder="例：符号を逆に書いた／公式を覚えていなかった">${escapeHtml(st.memo || '')}</textarea>
     </div>
     <p class="modal-note">画像はコピーせず「この本のこの場所」として登録します。あした復習に出ます。</p>
     <div class="modal-btns">
       <button class="btn ghost" data-x>やめる</button>
       <button class="btn prime" data-ok>登録する</button>
     </div>`, { sticky: true });
+  const memoEl = box.querySelector('#mMemo');
+  const free = () => { if (url) URL.revokeObjectURL(url); if (durl) URL.revokeObjectURL(durl); };
+  const keep = () => { st.memo = memoEl.value; };
   $$('.subject-opt', box).forEach(b => {
     b.onclick = () => {
-      cause = b.dataset.c === cause ? null : b.dataset.c;
-      $$('.subject-opt', box).forEach(o => o.classList.toggle('active', o.dataset.c === cause));
+      st.cause = b.dataset.c === st.cause ? null : b.dataset.c;
+      $$('.subject-opt', box).forEach(o => o.classList.toggle('active', o.dataset.c === st.cause));
     };
   });
-  box.querySelector('[data-x]').onclick = () => {
-    if (url) URL.revokeObjectURL(url);
-    closeModal();
+  box.querySelector('#mdPick').onclick = () => {
+    keep(); free(); closeModal();
+    R.missPending = st;
+    toast('くわしい問題文を四角く囲んでね（ページはめくれます）');
   };
+  const del = box.querySelector('#mdDel');
+  if (del) del.onclick = () => { keep(); st.detail = null; free(); closeModal(); openMissDialog(st); };
+  box.querySelector('[data-x]').onclick = () => { free(); closeModal(); };
   box.querySelector('[data-ok]').onclick = async () => {
-    if (url) URL.revokeObjectURL(url);
+    keep(); free();
     try {
       const page = await Pages.get(R.book.id, pageNo);
       if (!page.uid) { page.uid = uid(); await Pages.put(page); } // ページに背番号を付ける
-      const note = await addMissFromBook(R.book, page.uid, rect, cause);
+      const note = await addMissFromBook(R.book, page.uid, rect, st.cause, { memo: st.memo.trim(), detail: st.detail });
       if (!R.missByPage.has(pageNo)) R.missByPage.set(pageNo, []);
       R.missByPage.get(pageNo).push(note);
       renderMissMarks(R.slots[1]);
@@ -1408,16 +1446,28 @@ async function openMissInfo(n) {
   const st = n.mastered
     ? '定着ずみ 🎉'
     : `定着ステップ ${n.step} / ${INTERVALS.length} ・ 次の復習: ${n.dueAt ? fmtDue(n.dueAt) : '—'}`;
+  let durl = '';
+  if (n.ref.detail) {
+    const dn = await resolvePage(n.ref.bookId, n.ref.detail.pageUid);
+    durl = dn ? await cropRect(n.ref.bookId, dn, n.ref.detail.rect, 640) : '';
+  }
   const box = openModal(`
     <h3 class="modal-title">登録ずみのミス</h3>
+    ${durl ? `<div class="miss-prev"><small>くわしい問題文</small><img src="${durl}" alt=""></div>` : ''}
     ${url ? `<div class="miss-prev"><img src="${url}" alt=""></div>` : ''}
     <p class="modal-msg">${escapeHtml(st)}<br>
       <small>原因: ${escapeHtml(n.cause || '未分類')} ・ 登録 ${new Date(n.createdAt).toLocaleDateString('ja-JP')}</small></p>
+    <div class="field"><span>理由・メモ</span><textarea id="miMemo" class="miss-memo" rows="2" placeholder="まちがえた理由など">${escapeHtml(n.memo || '')}</textarea></div>
     <div class="modal-btns">
       <button class="btn ghost" id="miDel">登録をとり消す</button>
       <button class="btn prime" data-x>閉じる</button>
     </div>`);
-  const cleanup = () => { if (url) URL.revokeObjectURL(url); };
+  const cleanup = () => {
+    if (url) URL.revokeObjectURL(url);
+    if (durl) URL.revokeObjectURL(durl);
+    const m = box.querySelector('#miMemo')?.value.trim() ?? n.memo;
+    if (m !== (n.memo || '')) { n.memo = m; putMissNote(n); }
+  };
   box.querySelector('[data-x]').onclick = () => { cleanup(); closeModal(); };
   box.querySelector('#miDel').onclick = async () => {
     cleanup();

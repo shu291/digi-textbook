@@ -65,20 +65,20 @@ export async function dueMissNotes() {
 }
 
 // 教科書の問題をミスノートに登録（rect は 0..1 正規化 [x, y, w, h]）
-export async function addMissFromBook(book, pageUid, rect, cause) {
+export async function addMissFromBook(book, pageUid, rect, cause, extra = {}) {
   const note = {
     id: uid(),
     createdAt: Date.now(),
     subject: subjectOf(book.subject).name,
     cause: cause || '未分類',
     unit: '',
-    memo: '',
+    memo: extra.memo || '',
     qImg: null, aImg: null,
     step: 0,
     dueAt: today() + INTERVALS[0] * DAY,
     mastered: false,
     history: [],
-    ref: { app: 'digi-textbook', bookId: book.id, bookTitle: book.title, pageUid, rect },
+    ref: { app: 'digi-textbook', bookId: book.id, bookTitle: book.title, pageUid, rect, ...(extra.detail ? { detail: extra.detail } : {}) },
   };
   await putMissNote(note);
   return note;
@@ -148,15 +148,18 @@ export function clearCropCache() {
 // 回転時に登録範囲も一緒に回す（importer.rotateBook から呼ばれる）
 export async function rotateMissRects(bookId, pageUid, turns) {
   if (!pageUid) return;
-  const notes = (await bookMissNotes(bookId)).filter(n => n.ref.pageUid === pageUid);
-  for (const n of notes) {
-    const [x, y, w, h] = n.ref.rect;
+  const rot = rect => {
+    const [x, y, w, h] = rect;
     const pts = [[x, y], [x + w, y + h]].map(([px, py]) =>
       turns === 1 ? [1 - py, px] : turns === 2 ? [1 - px, 1 - py] : [py, 1 - px]);
-    const nx = Math.min(pts[0][0], pts[1][0]);
-    const ny = Math.min(pts[0][1], pts[1][1]);
-    n.ref.rect = [nx, ny, Math.abs(pts[0][0] - pts[1][0]), Math.abs(pts[0][1] - pts[1][1])];
-    await putMissNote(n);
+    return [Math.min(pts[0][0], pts[1][0]), Math.min(pts[0][1], pts[1][1]),
+      Math.abs(pts[0][0] - pts[1][0]), Math.abs(pts[0][1] - pts[1][1])];
+  };
+  for (const n of await bookMissNotes(bookId)) {
+    let ch = false;
+    if (n.ref.pageUid === pageUid) { n.ref.rect = rot(n.ref.rect); ch = true; }
+    if (n.ref.detail?.pageUid === pageUid) { n.ref.detail.rect = rot(n.ref.detail.rect); ch = true; }
+    if (ch) await putMissNote(n);
   }
   cropCache.clear();
 }

@@ -211,8 +211,8 @@ function showAnswerText() {
   el.page.textContent = 'ページ全体を見る';
   el.ans.textContent = '問題にもどる';
   resetZoom();
-  const blk = (t, v) => v ? `<section class="rv-atext"><small>${t}</small><div>${escapeHtml(v)}</div></section>` : '';
-  el.main.innerHTML = `<div class="rv-textpane">${blk('答え', note.answer)}${blk('解説', note.explain)}${memoHtml(note)}</div>`;
+  const txt = [note.answer, note.explain].filter(Boolean).join('\n\n'); // 以前の版で分けて入れたものも続けて出す
+  el.main.innerHTML = `<div class="rv-textpane"><section class="rv-atext"><small>答えと解説</small><div>${escapeHtml(txt)}</div></section>${memoHtml(note)}</div>`;
   attachInk();
 }
 

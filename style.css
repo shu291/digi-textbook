@@ -297,6 +297,10 @@ img { -webkit-user-drag: none; user-select: none; }
 .dock-btn:disabled { opacity: .3; }
 .send-range { display: flex; flex-direction: column; gap: 10px; margin: 6px 0 10px; font-size: 14px; }
 .send-range label { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.send-copies { display: flex; flex-direction: column; gap: 6px; max-height: 30vh; overflow: auto; padding: 8px 10px; border: 1px solid var(--line, #888); border-radius: 10px; }
+.send-copies[hidden] { display: none; }
+.sc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.sc-row label { display: inline-flex; align-items: center; gap: 4px; }
 .send-nums input { width: 64px; padding: 6px; border-radius: 8px; border: 1px solid var(--line, #888); background: transparent; color: inherit; text-align: center; }
 body.focus-mode #sheetHud, body.focus-mode #rdSearchBar { display: none; }
 

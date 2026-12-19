@@ -1491,14 +1491,18 @@ function runOcrFromReader(force = false) {
 // 1) PDFを作る → 2) 出来たら「送る」ボタンを押してもらう、の2段階にする
 function openSendDialog() {
   const cur = R.pageNo;
+  const curL = R.layer || 0;
+  const curCopies = R.pageMeta.get(cur)?.copies || 0;
+  const lname = l => l === 0 ? '原本' : `コピー${l}`;
   const box = openModal(`
     <h3 class="modal-title">Goodnotesなどに送る</h3>
     <div class="send-range">
-      <label><input type="radio" name="sr" value="cur" checked> いまのページ（p.${cur}）だけ</label>
+      <label><input type="radio" name="sr" value="cur" checked> いまのページ（p.${cur}${curL ? ' ' + lname(curL) : ''}）だけ</label>
       <label><input type="radio" name="sr" value="range"> ページを指定
         <span class="send-nums"><input id="sFrom" type="number" min="1" max="${R.total}" value="${cur}" inputmode="numeric"> 〜
         <input id="sTo" type="number" min="1" max="${R.total}" value="${Math.min(R.total, cur + 4)}" inputmode="numeric"></span>
       </label>
+      <div class="send-copies" id="sCopies" hidden></div>
     </div>
     <p class="search-note" id="sMsg">書きこみ（ペン・マーカー）も一緒にPDFになります。</p>
     <div class="modal-btns">
@@ -1509,22 +1513,62 @@ function openSendDialog() {
   const go = box.querySelector('#sGo');
   box.querySelector('[data-x]').onclick = closeModal;
   let busy = false;
+  const readRange = () => {
+    let from = clamp(Math.round(+box.querySelector('#sFrom').value) || 1, 1, R.total);
+    let to = clamp(Math.round(+box.querySelector('#sTo').value) || from, 1, R.total);
+    if (from > to) [from, to] = [to, from];
+    return [from, to];
+  };
+  // 範囲の中に白紙コピーのあるページがあれば、原本とコピーを1つずつ選べるようにする
+  const copiesBox = box.querySelector('#sCopies');
+  const picked = new Map(); // 'p:l' → 入れるか（選び直しても覚えておく）
+  const refreshCopies = () => {
+    const isRange = box.querySelector('input[name=sr]:checked').value === 'range';
+    const [from, to] = readRange();
+    let html = '';
+    if (isRange) {
+      for (let p = from; p <= to; p++) {
+        const n = R.pageMeta.get(p)?.copies || 0;
+        if (!n) continue;
+        html += `<div class="sc-row"><b>p.${p}</b>`;
+        for (let l = 0; l <= n; l++) {
+          const k = `${p}:${l}`;
+          const on = picked.has(k) ? picked.get(k) : l === 0;
+          html += `<label><input type="checkbox" data-k="${k}" ${on ? 'checked' : ''}> ${lname(l)}</label>`;
+        }
+        html += '</div>';
+      }
+    }
+    copiesBox.hidden = !html;
+    copiesBox.innerHTML = html ? '<small>白紙コピーのあるページ（入れたいものにチェック）</small>' + html : '';
+  };
+  copiesBox.onchange = e => { const c = e.target.closest('input[data-k]'); if (c) picked.set(c.dataset.k, c.checked); };
+  box.querySelectorAll('input[name=sr]').forEach(r => r.onchange = refreshCopies);
+  ['#sFrom', '#sTo'].forEach(id => box.querySelector(id).addEventListener('input', refreshCopies));
   go.onclick = async () => {
     if (busy) return;
+    let items = [{ p: cur, l: Math.min(curL, curCopies) }];
     let from = cur, to = cur;
     if (box.querySelector('input[name=sr]:checked').value === 'range') {
-      from = clamp(Math.round(+box.querySelector('#sFrom').value) || 1, 1, R.total);
-      to = clamp(Math.round(+box.querySelector('#sTo').value) || from, 1, R.total);
-      if (from > to) [from, to] = [to, from];
+      [from, to] = readRange();
+      items = [];
+      for (let p = from; p <= to; p++) {
+        const n = R.pageMeta.get(p)?.copies || 0;
+        for (let l = 0; l <= n; l++) {
+          const on = n === 0 ? true : (picked.has(`${p}:${l}`) ? picked.get(`${p}:${l}`) : l === 0);
+          if (on) items.push({ p, l });
+        }
+      }
+      if (!items.length) { msg.textContent = '入れるページが1つも選ばれていません'; return; }
     }
     busy = true;
     go.disabled = true;
     try {
       await draw.saveNow(); // 描いている途中の線も含める
-      const blob = await makePdf(R.book.id, from, to, (i, n) => { msg.textContent = `PDFを作っています… ${i} / ${n}`; });
-      const name = `${R.book.title}_p${from}${to > from ? '-' + to : ''}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+      const blob = await makePdf(R.book.id, items, (i, n) => { msg.textContent = `PDFを作っています… ${i} / ${n}`; });
+      const name = `${R.book.title}_p${from}${to > from ? '-' + to : ''}${from === to && items[0].l ? '_copy' + items[0].l : ''}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
       const file = new File([blob], name, { type: 'application/pdf' });
-      msg.textContent = `できました（${to - from + 1}ページ）。下のボタンで送り先を選んでね。`;
+      msg.textContent = `できました（${items.length}ページ）。下のボタンで送り先を選んでね。`;
       go.disabled = false;
       busy = false;
       if (canShareFiles(file)) {

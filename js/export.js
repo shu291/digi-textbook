@@ -15,7 +15,7 @@ function loadImage(blob) {
 }
 
 // 1ページ分: ページ画像 + 書きこみ を合成した JPEG を返す
-async function renderPage(bookId, pageNo) {
+async function renderPage(bookId, pageNo, layer = 0) {
   const rec = await Images.get(bookId, pageNo);
   if (!rec?.blob) throw new Error(`${pageNo}ページの画像が見つかりません`);
   const img = await loadImage(rec.blob);
@@ -28,12 +28,13 @@ async function renderPage(bookId, pageNo) {
   ctx.fillRect(0, 0, w, h);
   ctx.drawImage(img, 0, 0, w, h);
   const st = await Strokes.get(bookId, pageNo);
-  if (st?.list?.length) {
+  const list = layer === 0 ? st?.list : st?.copies?.[layer - 1];
+  if (list?.length) {
     // 書きこみは別レイヤーに描いてから重ねる（マーカーの乗算が白地で正しく効くように）
-    const layer = document.createElement('canvas');
-    layer.width = w; layer.height = h;
-    drawStatic(layer.getContext('2d'), st.list, w, h, false);
-    ctx.drawImage(layer, 0, 0);
+    const ink = document.createElement('canvas');
+    ink.width = w; ink.height = h;
+    drawStatic(ink.getContext('2d'), list, w, h, false);
+    ctx.drawImage(ink, 0, 0);
   }
   const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.9));
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -77,12 +78,12 @@ function buildPdf(pages) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-// from..to ページ（含む）を書きこみ込みのPDFにする
-export async function makePdf(bookId, from, to, onProgress) {
+// items = [{ p: ページ番号, l: 0=原本 / 1以上=白紙コピーの番号 }, ...] を書きこみ込みのPDFにする
+export async function makePdf(bookId, items, onProgress) {
   const pages = [];
-  for (let p = from; p <= to; p++) {
-    pages.push(await renderPage(bookId, p));
-    onProgress?.(p - from + 1, to - from + 1);
+  for (const it of items) {
+    pages.push(await renderPage(bookId, it.p, it.l || 0));
+    onProgress?.(pages.length, items.length);
   }
   return buildPdf(pages);
 }

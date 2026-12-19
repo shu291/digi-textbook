@@ -142,6 +142,7 @@ export function closeReader() {
   // 見た目は押した瞬間に本棚へ切り替える（保存・後始末は裏で続ける）
   closeCalc();
   R.missMode = false;
+  applyTopBar();
   el.missBtn?.classList.remove('active');
   document.body.classList.remove('reading');
   setThemeColor(null);
@@ -787,9 +788,14 @@ function bindUi() {
   $('#panelClose').onclick = closePanel;
 }
 
+// 上のバーは、バーを隠しているときと、ミス登録のときは出さない（ページの上のほうを囲めなくなるため）
+function applyTopBar() {
+  el.head.classList.toggle('hidden-bar', !R.uiVisible || R.missMode);
+}
+
 function showUi(show) {
   R.uiVisible = show;
-  el.head.classList.toggle('hidden-bar', !show);
+  applyTopBar();
   el.foot.classList.toggle('hidden-bar', !show);
   // バーを隠している間は、戻す用の小さなボタンだけ出す
   document.body.classList.toggle('focus-mode', !show);
@@ -917,7 +923,7 @@ function setTool(tool) {
   R.eraserOnce = false;
   drawState.tool = tool;
   if (['pen', 'marker', 'memo'].includes(tool)) lastDrawTool = tool;
-  if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); }
+  if (R.missMode && tool !== 'hand') { R.missMode = false; el.missBtn?.classList.remove('active'); applyTopBar(); }
   $$('#rdFoot [data-tool]').forEach(b => b.classList.toggle('active', b.dataset.tool === tool));
   renderSubTools();
 }
@@ -932,6 +938,7 @@ function setMissMode(on) {
     el.missBtn?.classList.add('active');
     toast('まちがえた問題を四角く囲んでね');
   }
+  applyTopBar();
 }
 
 // 書きこみツールの引き出し（ふだんは収納して主要ボタンを見せる）

@@ -8,7 +8,7 @@ import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
 import { reorderPages, repairBook } from './importer.js';
 import {
   CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
-  resolvePage, cropRect, deleteMissNote, putMissNote, clearCropCache, daysUntil,
+  resolvePage, cropRect, deleteMissNote, putMissNote, histHtml, clearCropCache, daysUntil,
 } from './misslink.js';
 import { uid } from './util.js';
 import { makePdf, canShareFiles } from './export.js';
@@ -1471,6 +1471,7 @@ async function openMissInfo(n) {
       <small>原因: ${escapeHtml(n.cause || '未分類')} ・ 登録 ${new Date(n.createdAt).toLocaleDateString('ja-JP')}</small></p>
     <div class="field"><span>理由・メモ</span><textarea id="miMemo" class="miss-memo" rows="2" placeholder="まちがえた理由など">${escapeHtml(n.memo || '')}</textarea></div>
     <div class="field"><span>答えと解説</span><textarea id="miAns" class="miss-memo" rows="5" placeholder="答えや解説を貼りつけ">${escapeHtml([n.answer, n.explain].filter(Boolean).join('\n\n'))}</textarea></div>
+    ${histHtml(n)}
     <div class="modal-btns">
       <button class="btn ghost" id="miDel">登録をとり消す</button>
       <button class="btn prime" data-x>閉じる</button>

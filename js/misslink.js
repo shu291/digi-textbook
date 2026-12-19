@@ -86,6 +86,20 @@ export async function addMissFromBook(book, pageUid, rect, cause, extra = {}) {
   return note;
 }
 
+// 解いた記録: いつ・何分で・できたか（新しい順）
+const secText = s => (s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 60 ? `${s % 60}秒` : ''}`);
+export function histHtml(note) {
+  const h = [...(note.history || [])].reverse();
+  if (!h.length) return '';
+  const esc = t => String(t);
+  const rows = h.slice(0, 30).map(x => {
+    const d = new Date(x.at);
+    const when = `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`;
+    return `<li><span>${esc(when)}</span><b>${x.sec != null ? secText(x.sec) : '—'}</b><i class="${x.ok ? 'ok' : 'ng'}">${x.ok ? 'できた' : 'まちがえた'}</i></li>`;
+  }).join('');
+  return `<section class="rv-atext rv-hist"><small>解いた記録（${h.length}回）</small><ul>${rows}</ul></section>`;
+}
+
 // できた／まちがえた（ミスノートの answer() と同じ規則）
 export async function judgeMiss(note, ok, sec = null) {
   note.history = note.history || [];

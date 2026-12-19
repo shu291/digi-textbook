@@ -1,7 +1,7 @@
 // 復習の画面: 囲んだ問題の所だけを映して、期限の来たものから1問ずつ出す
 import { Books, Images } from './db.js';
 import { loadCalc, openCalc, closeCalc, isCalcOpen } from './calc.js';
-import { INTERVALS, deleteMissNote, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
+import { INTERVALS, histHtml, deleteMissNote, judgeMiss, resolvePage, cropRect, startOfDay, today, daysUntil } from './misslink.js';
 import { $, escapeHtml, toast, confirmDlg } from './util.js';
 
 const R = {
@@ -37,6 +37,7 @@ export function initReview() {
   $('#rvInkClr').onclick = clearInk;
   initInk();
   el.timer = $('#rvTimer');
+  el.timer.onclick = togglePause;
   el.del = $('#rvDel');
   el.del.onclick = removeCurrent;
   el.ok.onclick = () => answer(true);
@@ -160,7 +161,7 @@ async function next() {
     ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}`;
   labelButtons(item);
   el.main.innerHTML = '';
-  el.ans.hidden = !(note.answer || note.explain);
+  el.ans.hidden = !(note.answer || note.explain || (note.history || []).length);
 
   const [pageNo, book] = await Promise.all([
     resolvePage(note.ref.bookId, note.ref.pageUid), Books.get(note.ref.bookId),
@@ -212,7 +213,7 @@ function showAnswerText() {
   el.ans.textContent = '問題にもどる';
   resetZoom();
   const txt = [note.answer, note.explain].filter(Boolean).join('\n\n'); // 以前の版で分けて入れたものも続けて出す
-  el.main.innerHTML = `<div class="rv-textpane"><section class="rv-atext"><small>答えと解説</small><div>${escapeHtml(txt)}</div></section>${memoHtml(note)}</div>`;
+  el.main.innerHTML = `<div class="rv-textpane">${txt ? `<section class="rv-atext"><small>答えと解説</small><div>${escapeHtml(txt)}</div></section>` : ''}${memoHtml(note)}${histHtml(note)}</div>`;
   attachInk();
 }
 
@@ -252,21 +253,40 @@ export const fmtSec = s => (s < 60 ? `${s}秒` : `${Math.floor(s / 60)}分${s % 
 function startTimer() {
   clearInterval(R.tick);
   R.t0 = Date.now();
+  R.acc = 0;
   R.solveMs = null;
+  el.timer.classList.remove('paused');
   el.timer.hidden = false;
   el.timer.classList.remove('frozen');
   el.timer.textContent = '0:00';
-  R.tick = setInterval(() => { el.timer.textContent = fmtClock(Date.now() - R.t0); }, 250);
+  R.tick = setInterval(() => { el.timer.textContent = fmtClock(elapsed()); }, 250);
 }
 // 答えを見に行った／答えた瞬間で止める（答え合わせの時間は含めない）
 function freezeTimer() {
   if (R.solveMs != null) return;
-  R.solveMs = Date.now() - R.t0;
+  R.solveMs = elapsed();
   clearInterval(R.tick);
   el.timer.textContent = fmtClock(R.solveMs);
   el.timer.classList.add('frozen');
 }
 function stopTimer() { clearInterval(R.tick); }
+
+// 止めていた時間は数えない（タイマーをタップで一時停止／再開）
+const elapsed = () => (R.acc || 0) + (R.t0 ? Date.now() - R.t0 : 0);
+function togglePause() {
+  if (R.solveMs != null) return; // 答えを見に行った後は止まったまま
+  if (R.t0) {
+    R.acc = elapsed(); R.t0 = null;
+    clearInterval(R.tick);
+    el.timer.textContent = fmtClock(R.acc);
+    el.timer.classList.add('paused');
+    toast('タイマーを止めました（もう一度タップで再開）');
+  } else {
+    R.t0 = Date.now();
+    el.timer.classList.remove('paused');
+    R.tick = setInterval(() => { el.timer.textContent = fmtClock(elapsed()); }, 250);
+  }
+}
 
 function timeSummary() {
   if (!R.times.length) return '';
@@ -299,7 +319,7 @@ async function answer(ok) {
   busy = true;
   try {
     const { note, retry } = R.queue.shift();
-    const sec = Math.max(1, Math.round((R.solveMs ?? (Date.now() - R.t0)) / 1000));
+    const sec = Math.max(1, Math.round((R.solveMs ?? elapsed()) / 1000));
     freezeTimer();
     if (!retry) {
       const early = note.dueAt != null && startOfDay(note.dueAt) > today();

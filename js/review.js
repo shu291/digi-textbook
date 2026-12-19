@@ -36,6 +36,15 @@ export function initReview() {
   };
   $('#rvInkClr').onclick = clearInk;
   initInk();
+  // くわしい問題文（AIが作るので、ずれることがある）は、見出しをタップでたたんで問題だけの大きさにできる
+  el.main.addEventListener('click', e => {
+    const t = e.target.closest('.rv-dtoggle');
+    if (!t) return;
+    const box = t.closest('.rv-detail');
+    const closed = box.classList.toggle('closed');
+    t.setAttribute('aria-expanded', String(!closed));
+    t.querySelector('span').textContent = closed ? '▸ ひらく' : '▾ たたむ';
+  });
   el.timer = $('#rvTimer');
   el.timer.onclick = togglePause;
   el.del = $('#rvDel');
@@ -199,7 +208,7 @@ async function showQuestion() {
     const dn = await resolvePage(note.ref.bookId, dt.pageUid);
     const du = dn ? await cropRect(note.ref.bookId, dn, dt.rect, 1600) : '';
     if (token !== R.token || R.view != null) { if (du) URL.revokeObjectURL(du); return; }
-    if (du) { R.urls.push(du); detailHtml = `<div class="rv-detail"><small>くわしい問題文</small><img src="${du}" alt="くわしい問題文"></div>`; }
+    if (du) { R.urls.push(du); detailHtml = `<div class="rv-detail"><button type="button" class="rv-dtoggle" aria-expanded="true">くわしい問題文 <span>▾ たたむ</span></button><img src="${du}" alt="くわしい問題文"></div>`; }
   }
   resetZoom();
   el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題"></div>`;

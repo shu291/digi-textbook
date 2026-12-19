@@ -201,14 +201,14 @@ async function syncBook(be, b, key, rdoc, pull, stat, row = {}) {
         if (!r) continue;
         const rl = JSON.parse(r.list);
         if (JSON.stringify(rl) === JSON.stringify(l.list)) { await Strokes.putRaw({ ...l, updatedAt: r.updatedAt }); continue; }
-        const merged = { bookId: b.id, pageNo: p, list: [...rl, ...l.list], updatedAt: Date.now() };
+        const merged = { bookId: b.id, pageNo: p, list: [...rl, ...l.list], copies: l.copies, updatedAt: Date.now() };
         await Strokes.putRaw(merged);
         if (await pushStroke(be, key, p, merged, strokeAt)) { strokeChanged = true; stat.pushed++; }
       } else if (lAt > rAt) {
         if (await pushStroke(be, key, p, l, strokeAt)) { strokeChanged = true; stat.pushed++; }
       } else if (rAt > lAt && pull) {
         const r = await be.getStroke(key, p);
-        if (r) { await Strokes.putRaw({ bookId: b.id, pageNo: p, list: JSON.parse(r.list), updatedAt: r.updatedAt }); stat.pulled++; }
+        if (r) { await Strokes.putRaw({ bookId: b.id, pageNo: p, list: JSON.parse(r.list), copies: l.copies, updatedAt: r.updatedAt }); stat.pulled++; }
       }
     }
   }

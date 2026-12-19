@@ -850,3 +850,28 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 #reader .rd-top { flex-wrap: wrap; }
 
 .si-chip, .study-jump { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* 白紙コピー（ページの複製）: 右の端に縦の点とボタン。上下スワイプで切り替え */
+#layerBar {
+  position: absolute; z-index: 58; right: calc(env(safe-area-inset-right) + 6px); top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+}
+#layerDots { display: flex; flex-direction: column; gap: 8px; }
+#layerBar:not(.has) #layerDots { display: none; }
+.ld { width: 12px; height: 12px; border-radius: 50%; background: rgba(60, 70, 90, .28); border: 1.5px solid rgba(60, 70, 90, .35); padding: 0; position: relative; }
+.ld::after { content: ''; position: absolute; inset: -12px; } /* 押しやすく */
+.ld.on { background: var(--prime); border-color: var(--prime); transform: scale(1.25); }
+#layerAdd {
+  width: 46px; padding: 6px 0 5px; border-radius: 12px; font-size: 20px; line-height: 1; font-weight: 800;
+  background: var(--panel); color: var(--prime); border: 1.5px solid var(--line); box-shadow: var(--shadow);
+  display: flex; flex-direction: column; align-items: center; gap: 1px;
+}
+#layerAdd small { font-size: 9.5px; font-weight: 700; color: var(--sub); }
+#layerPill {
+  position: absolute; z-index: 59; left: 50%; transform: translateX(-50%);
+  top: calc(env(safe-area-inset-top) + 92px); padding: 4px 12px; border-radius: 999px;
+  background: rgba(35, 128, 61, .92); color: #fff; font-size: 12px; font-weight: 700; pointer-events: none;
+}
+#layerPill[hidden] { display: none; }
+.layer-fade { animation: layerFade .2s ease-out; }
+@keyframes layerFade { from { opacity: .15; } to { opacity: 1; } }

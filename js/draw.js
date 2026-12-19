@@ -31,8 +31,9 @@ function changed() { onChange?.(); }
 
 export const isDrawingTool = () => ['pen', 'marker', 'memo', 'eraser'].includes(drawState.tool);
 
-export function setPage(bookId, pageNo, list, ctx, w, h) {
-  cur = { bookId, pageNo, list, ctx, w, h, undo: [], redo: [] };
+// layer: 0 = 元のページ、1以上 = そのページの白紙コピー（コピーごとに別の書きこみを持つ）
+export function setPage(bookId, pageNo, list, ctx, w, h, layer = 0) {
+  cur = { bookId, pageNo, list, ctx, w, h, layer, undo: [], redo: [] };
   if (drawState.sheetMode) for (const s of list) if (s.tool === 'memo') s.hidden = true;
   redraw();
   changed();
@@ -296,10 +297,19 @@ export function redo() {
 // ---- 保存 ----
 async function persist() {
   if (!cur) return;
-  const { bookId, pageNo, list } = cur;
+  const { bookId, pageNo, list, layer } = cur;
   const clean = list.map(({ hidden, ...s }) => s); // 開閉状態は保存しない
-  if (clean.length) await Strokes.put({ bookId, pageNo, list: clean });
-  else await Strokes.del(bookId, pageNo);
+  const rec = await Strokes.get(bookId, pageNo);
+  if (!layer) { // 元のページ。コピーの書きこみは消さずに残す
+    const copies = rec?.copies;
+    if (clean.length || copies?.some(l => l?.length)) await Strokes.put({ ...(rec || {}), bookId, pageNo, list: clean });
+    else await Strokes.del(bookId, pageNo);
+  } else {
+    const copies = [...(rec?.copies || [])];
+    while (copies.length < layer) copies.push([]);
+    copies[layer - 1] = clean;
+    await Strokes.put({ bookId, pageNo, list: rec?.list || [], copies });
+  }
 }
 // 保存は少し間をあけて、手が止まって落ち着いてから（書いた直後の次の1画を邪魔しない）。
 // アプリを閉じる・別のアプリに切り替えるときは、すぐ保存する。

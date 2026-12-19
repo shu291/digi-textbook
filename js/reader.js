@@ -25,6 +25,7 @@ const R = {
   curBox: { left: 0, top: 0, w: 0, h: 0 },
   pageMeta: new Map(),  // pageNo -> {w, h, thumb, hasText, hasAlt}
   altView: false,       // 記入版を表示しているか
+  layer: 0,             // いま見ているのは 0=元のページ / 1以上=白紙コピー
   urls: new Map(),      // pageNo -> objectURL（LRU）
   thumbUrls: new Map(),
   uiVisible: true,
@@ -110,7 +111,7 @@ export async function openBook(bookId, pageNo) {
   R.pageNo = clamp(pageNo || book.lastPage || 1, 1, R.total);
   R.pageMeta.clear();
   const pages = await Pages.byBook(bookId);
-  for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt });
+  for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt, copies: p.copies || 0 });
   R.altView = false;
   updateAltBtn();
 
@@ -264,6 +265,7 @@ async function gotoPage(n, { instant = false } = {}) {
   n = clamp(n, 1, R.total);
   await draw.saveNow();
   draw.clearPage();
+  R.layer = 0; // ページを移ったら、元のページから見る
   R.pageNo = n;
   R.open = true;
   setRowBase();
@@ -555,6 +557,9 @@ function bindGestures() {
         applyView();
       } else {
         if (R.pageLock) return; // ページ固定中はスワイプ追従もしない
+        // 縦に動かしたら、ページの白紙コピーを切り替える操作（ページめくりの横スワイプとは別）
+        gesture.dir ||= Math.abs(dy) > Math.abs(dx) * 1.3 ? 'v' : 'h';
+        if (gesture.dir === 'v') return;
         let rowDx = dx;
         if ((R.pageNo <= 1 && dx > 0) || (R.pageNo >= R.total && dx < 0)) rowDx = dx * 0.3;
         gesture.rowDx = rowDx;
@@ -608,6 +613,11 @@ function bindGestures() {
       gesture = null;
       const dt = Date.now() - g.t0;
       if (!g.moved && dt < 400) { handleTap(e); return; }
+      if (g.dir === 'v' && R.view.scale <= 1.01) {
+        const dyUp = e.clientY - g.y0;
+        if (Math.abs(dyUp) > 70) swipeLayer(dyUp < 0 ? 1 : -1);
+        return;
+      }
       if (R.pageLock && R.view.scale <= 1.01 && Math.abs(e.clientX - g.x0) > 40) { lockToast(); return; }
       if (R.view.scale <= 1.01 && g.rowDx) {
         const vel = Math.abs(g.rowDx) / Math.max(1, dt);
@@ -740,6 +750,7 @@ function bindUi() {
   el.panelBtn.onclick = () => (el.panel.hidden ? openPanel(R.panelTab) : closePanel());
   el.menuBtn.onclick = openReaderMenu;
   $('#altBtn').onclick = onAltBtn;
+  $('#layerAdd').onclick = addCopy;
   el.searchBtn.onclick = () => (el.searchBar.hidden ? showSearchBar() : hideSearchBar());
   $('#rdSearchClose').onclick = hideSearchBar;
 
@@ -870,6 +881,7 @@ function updateHud() {
   updateDrawHud();
   updateSheetHud();
   updateAltBtn();
+  updateLayerUi();
 }
 
 function updateDrawHud() {
@@ -1200,7 +1212,7 @@ async function doReorder(op) {
     R.pageMeta.clear();
     for (const p of pages) {
       if (p.pageNo >= 1 && p.pageNo <= R.total) {
-        R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt });
+        R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt, copies: p.copies || 0 });
       }
     }
     for (const u of R.thumbUrls.values()) URL.revokeObjectURL(u);
@@ -1544,6 +1556,11 @@ async function openReaderMenu() {
       <button class="menu-item" id="mOcr" ${isOcrQueued(R.book.id) ? 'disabled' : ''}>
         <span>${ocrJob.running ? '文字認識（OCR）を予約' : '文字認識（OCR）を実行'}</span><small>${ocrLabel}${isOcrQueued(R.book.id) ? '・予約ずみ' : ''}</small>
       </button>
+      <button class="menu-item" id="mCopy">
+        <span>このページの白紙コピーを作る</span>
+        <small>書きこみのない状態のコピーを足します。上下スワイプで切り替え</small>
+      </button>
+      ${R.layer > 0 ? `<button class="menu-item" id="mCopyDel"><span>この白紙コピーを消す</span><small>元のページと、ほかのコピーは残ります</small></button>` : ''}
       <button class="menu-item" id="mAlt">
         <span>記入版を付ける（このページから）</span>
         <small>白紙のページはそのまま残して、書きこんだ版（写真・PDF）を付属させます</small>
@@ -1576,6 +1593,9 @@ async function openReaderMenu() {
       runOcrFromReader();
     }
   };
+  box.querySelector('#mCopy').onclick = () => { closeModal(); addCopy(); };
+  const copyDel = box.querySelector('#mCopyDel');
+  if (copyDel) copyDel.onclick = () => { closeModal(); deleteCopy(); };
   box.querySelector('#mAlt').onclick = () => { closeModal(); pickAlt(); };
   const altDel = box.querySelector('#mAltDel');
   if (altDel) altDel.onclick = async () => {
@@ -1616,6 +1636,7 @@ async function openReaderMenu() {
         <li><b>暗記マーカー</b>（緑）で答えを塗る → <b>赤シート</b>ボタンで隠す → タップでめくれる</li>
         <li><b>検索</b>：虫めがねボタン。スキャンした本は先に「文字認識」を実行してね</li>
         <li><b>バーを隠す</b>：画面の真ん中をタップ／書きこみツールの［⛶］で、教科書だけの画面に（右下の小さなボタンで戻る）</li>
+        <li><b>白紙コピー</b>：右の［＋］かメニューで、そのページの何も書いていないコピーを足せます。<b>指で上下にスワイプ</b>すると、元のページとコピーを切り替え。コピー上のミス登録も、元のページの同じ場所になります</li>
         <li><b>記入版</b>：⋯メニュー →「記入版を付ける」。上の［記入］ボタンで白紙と切り替え。記入版の上でミス登録しても、白紙の同じ場所が登録されます</li>
         <li><b>Goodnotesに送る</b>：⋯メニュー →「Goodnotesなどに送る」</li>
       </ul>
@@ -2020,4 +2041,82 @@ async function runAttach(file) {
     closeModal();
     toast('記入版を読み込めませんでした');
   }
+}
+
+
+// ============================================================ 白紙コピー（ページの複製。書きこみは持たない）
+// コピーは元ページと同じ画像で、書きこみだけ別。ページ番号を動かす操作（並べ替え・差しこみ）では
+// 書きこみの記録ごと動くので、コピーもついてくる。ミス登録の座標は元のページと共通。
+function updateLayerUi() {
+  const bar = $('#layerBar');
+  if (!bar || !R.book) return;
+  const copies = R.pageMeta.get(R.pageNo)?.copies || 0;
+  $('#layerDots').innerHTML = Array.from({ length: copies + 1 }, (_, i) =>
+    `<button class="ld${i === R.layer ? ' on' : ''}" data-l="${i}" aria-label="${i ? `コピー${i}` : '元のページ'}"></button>`).join('');
+  $$('#layerDots .ld').forEach(b => { b.onclick = () => setLayer(+b.dataset.l); });
+  bar.classList.toggle('has', copies > 0);
+  const pill = $('#layerPill');
+  pill.hidden = R.layer === 0;
+  pill.textContent = `白紙コピー ${R.layer} / ${copies}`;
+}
+
+let layerBusy = false;
+async function setLayer(l) {
+  const meta = R.pageMeta.get(R.pageNo);
+  if (layerBusy || !meta || l < 0 || l > (meta.copies || 0) || l === R.layer) return;
+  layerBusy = true;
+  try {
+    await draw.saveNow();
+    draw.clearPage();
+    R.layer = l;
+    const rec = await Strokes.get(R.book.id, R.pageNo);
+    const src = l === 0 ? rec?.list : rec?.copies?.[l - 1];
+    const slot = R.slots[1];
+    draw.setPage(R.book.id, R.pageNo, src ? structuredClone(src) : [], slot.canvas.getContext('2d'),
+      slot.canvas.width, slot.canvas.height, l);
+    el.stage.classList.remove('layer-fade'); void el.stage.offsetWidth; el.stage.classList.add('layer-fade');
+    updateLayerUi();
+  } finally { layerBusy = false; }
+}
+
+function swipeLayer(dir) {
+  const copies = R.pageMeta.get(R.pageNo)?.copies || 0;
+  const next = R.layer + dir;
+  if (next < 0) { toast('これが元のページです'); return; }
+  if (next > copies) { toast(copies ? 'いちばん下です（右の［＋］で白紙コピーを足せます）' : '白紙コピーはまだありません（右の［＋］で作れます）'); return; }
+  setLayer(next);
+}
+
+async function addCopy() {
+  if (layerBusy) return;
+  const n = R.pageNo;
+  await draw.saveNow();
+  const pr = await Pages.get(R.book.id, n);
+  if (!pr) return;
+  pr.copies = (pr.copies || 0) + 1;
+  await Pages.put(pr);
+  R.pageMeta.get(n).copies = pr.copies;
+  await setLayer(pr.copies);
+  toast('白紙のコピーを作りました（上下スワイプで切り替え）');
+}
+
+async function deleteCopy() {
+  const l = R.layer, n = R.pageNo;
+  if (!l) return;
+  const ok = await confirmDlg('この白紙コピーを消す？<br><small>コピーに書いたものも消えます。元のページは残ります</small>', { ok: '消す', danger: true });
+  if (!ok || R.layer !== l || R.pageNo !== n) return;
+  await draw.saveNow();
+  draw.clearPage();
+  const rec = await Strokes.get(R.book.id, n);
+  if (rec?.copies) {
+    rec.copies.splice(l - 1, 1);
+    await Strokes.put(rec);
+  }
+  const pr = await Pages.get(R.book.id, n);
+  pr.copies = Math.max(0, (pr.copies || 1) - 1);
+  await Pages.put(pr);
+  R.pageMeta.get(n).copies = pr.copies;
+  R.layer = -1; // 強制的に読み直す
+  await setLayer(Math.min(l - 1, pr.copies));
+  toast('白紙コピーを消しました');
 }

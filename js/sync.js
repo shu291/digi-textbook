@@ -259,7 +259,7 @@ async function syncMiss(be, b, key, rdoc, pull, patch, stat, row) {
     await be.setMiss(key, n.id, {
       id: n.id, createdAt: n.createdAt || at, subject: n.subject || '', cause: n.cause || '', unit: n.unit || '', memo: n.memo || '',
       step: n.step || 0, dueAt: n.dueAt ?? null, mastered: !!n.mastered, history: n.history || [],
-      rect: n.ref.rect, pageNo, bookTitle: b.title, updatedAt: at,
+      rect: n.ref.rect, detail: n.ref.detail && byUid.get(n.ref.detail.pageUid) ? { pageNo: byUid.get(n.ref.detail.pageUid), rect: n.ref.detail.rect } : null, pageNo, bookTitle: b.title, updatedAt: at,
     });
     rAt[n.id] = at; changed = true; stat.pushed++;
   };
@@ -279,8 +279,14 @@ async function syncMiss(be, b, key, rdoc, pull, patch, stat, row) {
       ...(cur || { qImg: null, aImg: null }),
       id, createdAt: d.createdAt, subject: d.subject, cause: d.cause, unit: d.unit, memo: d.memo,
       step: d.step, dueAt: d.dueAt, mastered: d.mastered, history: d.history || [], updatedAt: d.updatedAt,
-      ref: { ...(cur?.ref || {}), app: 'digi-textbook', bookId: b.id, bookTitle: b.title, pageUid: page.uid, rect: d.rect },
+      ref: { ...(cur?.ref || {}), app: 'digi-textbook', bookId: b.id, bookTitle: b.title, pageUid: page.uid, rect: d.rect, detail: undefined },
     };
+    const dp = d.detail && byNo.get(d.detail.pageNo);
+    if (dp) {
+      if (!dp.uid) { dp.uid = uid(); try { await Pages.put(dp); byUid.set(dp.uid, dp.pageNo); } catch { dp.uid = null; } }
+      if (dp.uid) note.ref.detail = { pageUid: dp.uid, rect: d.detail.rect };
+    }
+    if (!note.ref.detail) delete note.ref.detail;
     await putMissNoteRaw(note); lmap.set(id, note); stat.pulled++;
   };
 

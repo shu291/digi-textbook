@@ -11,7 +11,7 @@ import {
   resolvePage, cropRect, deleteMissNote, putMissNote, histHtml, clearCropCache, daysUntil,
 } from './misslink.js';
 import { uid } from './util.js';
-import { makePdf, canShareFiles } from './export.js';
+import { makePdf, pdfName, canShareFiles } from './export.js';
 import { downloadBlob } from './util.js';
 import { initCalc, loadCalc, closeCalc } from './calc.js';
 
@@ -1632,7 +1632,7 @@ function openSendDialog() {
     try {
       await draw.saveNow(); // 描いている途中の線も含める
       const blob = await makePdf(R.book.id, items, (i, n) => { msg.textContent = `PDFを作っています… ${i} / ${n}`; });
-      const name = `${R.book.title}_p${from}${to > from ? '-' + to : ''}${from === to && items[0].l ? '_copy' + items[0].l : ''}.pdf`.replace(/[\\/:*?"<>|]/g, '_');
+      const name = pdfName(R.book.title, items);
       const file = new File([blob], name, { type: 'application/pdf' });
       msg.textContent = `できました（${items.length}ページ）。下のボタンで送り先を選んでね。`;
       go.disabled = false;

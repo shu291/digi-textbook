@@ -34,6 +34,8 @@ export function initReview() {
   el.ans.onclick = () => {
     if (R.view === 'ans') showQuestion(); else { freezeTimer(); showAnswerText(); }
   };
+  $('#rvInkClr').onclick = clearInk;
+  initInk();
   el.timer = $('#rvTimer');
   el.del = $('#rvDel');
   el.del.onclick = removeCurrent;
@@ -77,7 +79,7 @@ function initZoom() {
   }, { passive: false });
   m.addEventListener('touchend', e => {
     if (e.touches.length < 2) pinch = null;
-    if (e.touches.length === 0 && e.changedTouches.length === 1 && !e.target.closest('button')) {
+    if (e.touches.length === 0 && e.changedTouches.length === 1 && !e.target.closest('button') && e.changedTouches[0].touchType !== 'stylus') {
       const t = e.changedTouches[0], now = Date.now();
       if (lastTap && now - lastTap.t < 300 && Math.hypot(t.clientX - lastTap.x, t.clientY - lastTap.y) < 30) {
         zoomTo(Z > 1.01 ? 1 : 2.5, t.clientX, t.clientY);
@@ -141,6 +143,7 @@ function labelButtons({ note, retry }) {
 
 async function next() {
   closeCalc();
+  INK.strokes.clear();
   freeUrls();
   const item = R.queue[0];
   if (!item) { showResult(); return; }
@@ -198,6 +201,7 @@ async function showQuestion() {
   }
   resetZoom();
   el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題">${memoHtml(note)}</div>`;
+  attachInk();
 }
 
 // 貼りつけておいた「答え」と「解説」（テキスト）
@@ -209,6 +213,7 @@ function showAnswerText() {
   resetZoom();
   const blk = (t, v) => v ? `<section class="rv-atext"><small>${t}</small><div>${escapeHtml(v)}</div></section>` : '';
   el.main.innerHTML = `<div class="rv-textpane">${blk('答え', note.answer)}${blk('解説', note.explain)}${memoHtml(note)}</div>`;
+  attachInk();
 }
 
 const memoHtml = note => note.memo ? `<p class="rv-memo"><small>まちがえた理由</small>${escapeHtml(note.memo)}</p>` : '';
@@ -237,6 +242,7 @@ async function showPage(pageNo) {
     </div>`;
   $('#rvPrev').onclick = () => showPage(pageNo - 1);
   $('#rvNext').onclick = () => showPage(pageNo + 1);
+  attachInk();
 }
 
 // ---- 解く時間の計測 ----
@@ -327,4 +333,76 @@ function showResult() {
       <button class="btn prime" id="rvBack">もどる</button>
     </div>`;
   $('#rvBack').onclick = closeReview;
+}
+
+
+// ---- 問題の上にペンで書く（保存しない。次の問題に進むと消える） ----
+// 指はこれまでどおり（スクロール・ピンチ・ダブルタップ拡大）。Apple Pencil（とマウス）だけが書く
+const INK = { strokes: new Map(), host: null, cv: null, ro: null, cur: null };
+const inkKey = () => String(R.view ?? 'q');
+const inkList = () => { const k = inkKey(); if (!INK.strokes.has(k)) INK.strokes.set(k, []); return INK.strokes.get(k); };
+
+function attachInk() {
+  INK.ro?.disconnect();
+  INK.host = el.main.querySelector('.rv-wrap, .rv-q, .rv-textpane');
+  if (!INK.host) { INK.cv = null; return; }
+  INK.host.style.position = 'relative';
+  INK.cv = document.createElement('canvas');
+  INK.cv.className = 'rv-ink';
+  INK.host.appendChild(INK.cv);
+  INK.ro = new ResizeObserver(redrawInk);
+  INK.ro.observe(INK.host);
+  redrawInk();
+}
+
+function redrawInk() {
+  const { host, cv } = INK;
+  if (!host || !cv) return;
+  const dpr = window.devicePixelRatio || 1;
+  const w = host.clientWidth, h = host.clientHeight;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const c = cv.getContext('2d');
+  c.scale(dpr, dpr);
+  c.lineCap = c.lineJoin = 'round';
+  c.strokeStyle = '#d0302b';
+  c.lineWidth = 2.6;
+  for (const s of inkList()) {
+    c.beginPath();
+    s.forEach(([x, y], i) => (i ? c.lineTo(x * w, y * h) : c.moveTo(x * w, y * h)));
+    if (s.length === 1) c.lineTo(s[0][0] * w + 0.1, s[0][1] * h);
+    c.stroke();
+  }
+}
+
+function clearInk() {
+  inkList().length = 0;
+  redrawInk();
+}
+
+function initInk() {
+  const m = el.main;
+  // iPad: Apple Pencil の触れはスクロールや文字認識（Scribble）に取られないようにする
+  m.addEventListener('touchstart', e => {
+    if (e.touches[0]?.touchType === 'stylus' && INK.host) e.preventDefault();
+  }, { passive: false });
+  const pt = e => {
+    const r = INK.host.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height];
+  };
+  m.addEventListener('pointerdown', e => {
+    if (!INK.host || e.pointerType === 'touch' || e.target.closest('button')) return;
+    INK.cur = [pt(e)];
+    inkList().push(INK.cur);
+    m.setPointerCapture(e.pointerId);
+    redrawInk();
+  });
+  m.addEventListener('pointermove', e => {
+    if (!INK.cur) return;
+    const ev = e.getCoalescedEvents?.() || [e];
+    for (const x of ev) INK.cur.push(pt(x));
+    redrawInk();
+  });
+  const end = () => { INK.cur = null; };
+  m.addEventListener('pointerup', end);
+  m.addEventListener('pointercancel', end);
 }

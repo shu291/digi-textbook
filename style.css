@@ -881,3 +881,5 @@ input, textarea, [contenteditable] { -webkit-user-select: text; user-select: tex
 .rv-atext { padding: 12px 14px; border-radius: 10px; background: #fff; border: 1px solid var(--line, #ddd); }
 .rv-atext small { display: block; margin-bottom: 4px; color: var(--sub); font-weight: 700; }
 .rv-atext div { white-space: pre-wrap; font-size: 16px; line-height: 1.7; }
+
+.rv-ink { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }

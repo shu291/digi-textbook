@@ -5,7 +5,7 @@ import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
 import { createPenTap, scribbleHits } from './gesture.js';
 import { $, $$, clamp, escapeHtml, localDate, fmtDate, toast, openModal, closeModal, confirmDlg } from './util.js';
 import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
-import { reorderPages, repairBook, attachAlt, removeAlt } from './importer.js';
+import { reorderPages, repairBook } from './importer.js';
 import {
   CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
   resolvePage, cropRect, deleteMissNote, clearCropCache, daysUntil,
@@ -24,7 +24,6 @@ const R = {
   slots: [],            // [{root, box, img, canvas}] × 3 = [prev, cur, next]
   curBox: { left: 0, top: 0, w: 0, h: 0 },
   pageMeta: new Map(),  // pageNo -> {w, h, thumb, hasText, hasAlt}
-  altView: false,       // 記入版を表示しているか
   layer: 0,             // いま見ているのは 0=元のページ / 1以上=白紙コピー
   urls: new Map(),      // pageNo -> objectURL（LRU）
   thumbUrls: new Map(),
@@ -112,8 +111,6 @@ export async function openBook(bookId, pageNo) {
   R.pageMeta.clear();
   const pages = await Pages.byBook(bookId);
   for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt, copies: p.copies || 0 });
-  R.altView = false;
-  updateAltBtn();
 
   document.body.classList.add('reading');
   setThemeColor('#f7f3ea');
@@ -243,7 +240,7 @@ async function setSlot(slot, pageNo, isCurrent) {
   slot.canvas.width = Math.round(meta.w * cScale);
   slot.canvas.height = Math.round(meta.h * cScale);
 
-  const url = await getUrl(pageNo, R.altView && !!meta.hasAlt);
+  const url = await getUrl(pageNo);
   if (slot.pageNo !== pageNo) return; // 追い越しロード対策
   slot.img.src = url;
 
@@ -749,7 +746,6 @@ function bindUi() {
   el.bookmarkBtn.onclick = toggleBookmark;
   el.panelBtn.onclick = () => (el.panel.hidden ? openPanel(R.panelTab) : closePanel());
   el.menuBtn.onclick = openReaderMenu;
-  $('#altBtn').onclick = onAltBtn;
   $('#layerAdd').onclick = addCopy;
   el.searchBtn.onclick = () => (el.searchBar.hidden ? showSearchBar() : hideSearchBar());
   $('#rdSearchClose').onclick = hideSearchBar;
@@ -880,7 +876,6 @@ function updateHud() {
   el.bookmarkBtn.classList.toggle('active', R.book.bookmarks.includes(R.pageNo));
   updateDrawHud();
   updateSheetHud();
-  updateAltBtn();
   updateLayerUi();
 }
 
@@ -1561,11 +1556,6 @@ async function openReaderMenu() {
         <small>書きこみのない状態のコピーを足します。上下スワイプで切り替え</small>
       </button>
       ${R.layer > 0 ? `<button class="menu-item" id="mCopyDel"><span>この白紙コピーを消す</span><small>元のページと、ほかのコピーは残ります</small></button>` : ''}
-      <button class="menu-item" id="mAlt">
-        <span>記入版を付ける（このページから）</span>
-        <small>白紙のページはそのまま残して、書きこんだ版（写真・PDF）を付属させます</small>
-      </button>
-      ${R.pageMeta.get(R.pageNo)?.hasAlt ? `<button class="menu-item" id="mAltDel"><span>このページの記入版をはずす</span><small>白紙のページは残ります</small></button>` : ''}
       <button class="menu-item" id="mGoodnotes">
         <span>Goodnotesなどに送る</span>
         <small>書きこみ込みのPDFにして、共有メニューから送ります</small>
@@ -1596,20 +1586,6 @@ async function openReaderMenu() {
   box.querySelector('#mCopy').onclick = () => { closeModal(); addCopy(); };
   const copyDel = box.querySelector('#mCopyDel');
   if (copyDel) copyDel.onclick = () => { closeModal(); deleteCopy(); };
-  box.querySelector('#mAlt').onclick = () => { closeModal(); pickAlt(); };
-  const altDel = box.querySelector('#mAltDel');
-  if (altDel) altDel.onclick = async () => {
-    closeModal();
-    const ok = await confirmDlg('このページの記入版をはずす？<br><small>白紙のページと書きこみは残ります</small>', { ok: 'はずす', danger: true });
-    if (!ok) return;
-    const n = R.pageNo;
-    await removeAlt(R.book, n);
-    R.pageMeta.get(n).hasAlt = false;
-    dropAltUrl(n);
-    await refreshImages();
-    updateAltBtn();
-    toast('記入版をはずしました');
-  };
   box.querySelector('#mGoodnotes').onclick = () => { closeModal(); openSendDialog(); };
   box.querySelector('#mRotate').onclick = async () => {
     closeModal();
@@ -1637,7 +1613,6 @@ async function openReaderMenu() {
         <li><b>検索</b>：虫めがねボタン。スキャンした本は先に「文字認識」を実行してね</li>
         <li><b>バーを隠す</b>：画面の真ん中をタップ／書きこみツールの［⛶］で、教科書だけの画面に（右下の小さなボタンで戻る）</li>
         <li><b>白紙コピー</b>：右の［＋］かメニューで、そのページの何も書いていないコピーを足せます。<b>指で上下にスワイプ</b>すると、元のページとコピーを切り替え。コピー上のミス登録も、元のページの同じ場所になります</li>
-        <li><b>記入版</b>：⋯メニュー →「記入版を付ける」。上の［記入］ボタンで白紙と切り替え。記入版の上でミス登録しても、白紙の同じ場所が登録されます</li>
         <li><b>Goodnotesに送る</b>：⋯メニュー →「Goodnotesなどに送る」</li>
       </ul>
       <div class="modal-btns"><button class="btn prime" data-x>OK</button></div>`)
@@ -1958,92 +1933,6 @@ function openNoteCard(n) {
 }
 
 
-// ============================================================ 記入版（白紙のページに付属する、書きこみずみの版）
-// 上の［記入］ボタンで、白紙 ⇄ 記入版 を切り替える。ミス登録の座標は白紙と共通なので、
-// 記入版の上で囲んでも、登録されるのは白紙の同じ場所（復習では白紙で解き直せる）。
-function updateAltBtn() {
-  const b = $('#altBtn');
-  if (!b || !R.book) return;
-  const any = [...R.pageMeta.values()].some(m => m.hasAlt);
-  const here = !!R.pageMeta.get(R.pageNo)?.hasAlt;
-  b.classList.toggle('active', R.altView);
-  b.classList.toggle('empty', !any);
-  b.querySelector('span').textContent = R.altView ? '記入' : '白紙';
-  b.setAttribute('aria-label', any ? (R.altView ? '記入版を見ている（押すと白紙）' : '白紙を見ている（押すと記入版）') : '記入版を付ける');
-  const pill = $('#altPill');
-  if (pill) {
-    pill.hidden = !R.altView;
-    pill.textContent = here ? '記入版を表示中' : 'このページは記入版なし（白紙）';
-  }
-}
-
-function dropAltUrl(pageNo) {
-  const u = R.urls.get(-pageNo);
-  if (u) { URL.revokeObjectURL(u); R.urls.delete(-pageNo); }
-}
-
-// 表示中の3枚の画像だけ差し替える（書きこみや付箋はそのまま）
-async function refreshImages() {
-  for (const slot of R.slots) {
-    if (slot.pageNo < 1 || slot.pageNo > R.total) continue;
-    const n = slot.pageNo;
-    const url = await getUrl(n, R.altView && !!R.pageMeta.get(n)?.hasAlt);
-    if (slot.pageNo === n) slot.img.src = url;
-  }
-}
-
-async function onAltBtn() {
-  const any = [...R.pageMeta.values()].some(m => m.hasAlt);
-  if (!any) { pickAlt(); return; }
-  R.altView = !R.altView;
-  updateAltBtn();
-  await refreshImages();
-  toast(R.altView ? '記入版を表示' : '白紙を表示');
-}
-
-function pickAlt() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = 'image/*,application/pdf,.pdf';
-  input.onchange = () => { if (input.files[0]) runAttach(input.files[0]); };
-  input.click();
-}
-
-async function runAttach(file) {
-  const start = R.pageNo;
-  let cancelled = false;
-  const box = openModal(`
-    <h3 class="modal-title">記入版を付けています…</h3>
-    <p class="imp-status" id="alStatus">${start}ページ目から付けます</p>
-    <progress id="alProg" class="wide-prog" max="1" value="0"></progress>
-    <div class="modal-btns"><button class="btn ghost" id="alCancel">中止</button></div>`, { sticky: true });
-  box.querySelector('#alCancel').onclick = () => { cancelled = true; };
-  try {
-    const res = await attachAlt(R.book, start, file, {
-      onProgress: (d, t) => {
-        const p = box.querySelector('#alProg'); const st = box.querySelector('#alStatus');
-        if (p) { p.max = t; p.value = d; }
-        if (st) st.textContent = `${d} / ${t} ページ`;
-      },
-      isCancelled: () => cancelled,
-    });
-    closeModal();
-    // 付けたページを記録に反映して、記入版を表示する
-    const pages = await Pages.byBook(R.book.id);
-    for (const p of pages) { const m = R.pageMeta.get(p.pageNo); if (m) m.hasAlt = !!p.hasAlt; }
-    for (const n of [...R.urls.keys()].filter(k => k < 0)) { URL.revokeObjectURL(R.urls.get(n)); R.urls.delete(n); }
-    if (res.attached) { R.altView = true; }
-    updateAltBtn();
-    await refreshImages();
-    toast(res.attached ? `${res.attached}ページに記入版を付けました` : '付けられるページがありませんでした');
-  } catch (err) {
-    console.error(err);
-    closeModal();
-    toast('記入版を読み込めませんでした');
-  }
-}
-
-
 // ============================================================ 白紙コピー（ページの複製。書きこみは持たない）
 // コピーは元ページと同じ画像で、書きこみだけ別。ページ番号を動かす操作（並べ替え・差しこみ）では
 // 書きこみの記録ごと動くので、コピーもついてくる。ミス登録の座標は元のページと共通。
@@ -2055,9 +1944,9 @@ function updateLayerUi() {
     `<button class="ld${i === R.layer ? ' on' : ''}" data-l="${i}" aria-label="${i ? `コピー${i}` : '元のページ'}"></button>`).join('');
   $$('#layerDots .ld').forEach(b => { b.onclick = () => setLayer(+b.dataset.l); });
   bar.classList.toggle('has', copies > 0);
-  const pill = $('#layerPill');
-  pill.hidden = R.layer === 0;
-  pill.textContent = `白紙コピー ${R.layer} / ${copies}`;
+  const tag = $('#rdCopyTag');
+  tag.hidden = R.layer === 0;
+  tag.textContent = `白紙コピー ${R.layer} / ${copies}`;
 }
 
 let layerBusy = false;

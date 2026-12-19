@@ -1402,6 +1402,9 @@ async function openMissDialog(st) {
     <div class="field"><span>理由・メモ（自由に書けます）</span>
       <textarea id="mMemo" class="miss-memo" rows="3" placeholder="例：符号を逆に書いた／公式を覚えていなかった">${escapeHtml(st.memo || '')}</textarea>
     </div>
+    <div class="field"><span>単元（なくてもOK・目次の章があれば自動）</span>
+      <input id="mUnit" class="miss-memo" maxlength="40" placeholder="例：光合成" value="${escapeHtml(st.unit || '')}">
+    </div>
     <div class="field"><span>答えと解説（コピペOK・復習の「答えと解説」に出ます）</span>
       <textarea id="mAns" class="miss-memo" rows="5" placeholder="答えや解説を貼りつけ">${escapeHtml(st.answer || '')}</textarea>
     </div>
@@ -1412,7 +1415,7 @@ async function openMissDialog(st) {
     </div>`, { sticky: true });
   const memoEl = box.querySelector('#mMemo');
   const free = () => { if (url) URL.revokeObjectURL(url); if (durl) URL.revokeObjectURL(durl); };
-  const keep = () => { st.memo = memoEl.value; st.answer = box.querySelector('#mAns').value; };
+  const keep = () => { st.memo = memoEl.value; st.answer = box.querySelector('#mAns').value; st.unit = box.querySelector('#mUnit').value; };
   $$('.subject-opt', box).forEach(b => {
     b.onclick = () => {
       st.cause = b.dataset.c === st.cause ? null : b.dataset.c;
@@ -1432,7 +1435,7 @@ async function openMissDialog(st) {
     try {
       const page = await Pages.get(R.book.id, pageNo);
       if (!page.uid) { page.uid = uid(); await Pages.put(page); } // ページに背番号を付ける
-      const note = await addMissFromBook(R.book, page.uid, rect, st.cause, { memo: st.memo.trim(), answer: st.answer.trim(), detail: st.detail });
+      const note = await addMissFromBook(R.book, page.uid, rect, st.cause, { memo: st.memo.trim(), answer: st.answer.trim(), unit: (st.unit || '').trim(), detail: st.detail });
       if (!R.missByPage.has(pageNo)) R.missByPage.set(pageNo, []);
       R.missByPage.get(pageNo).push(note);
       renderMissMarks(R.slots[1]);

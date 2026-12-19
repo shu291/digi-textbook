@@ -27,6 +27,7 @@ const SPEC = `【返し方】
       "page": 12,
       "rect": [0.08, 0.32, 0.84, 0.12],
       "detail": { "page": 12, "rect": [0.08, 0.10, 0.84, 0.18] },
+      "unit": "光合成",
       "cause": "計算ミス",
       "memo": "符号を逆に書いた",
       "answer": "答え x=3\\n解説 移項して両辺を2で割る"
@@ -41,6 +42,7 @@ const SPEC = `【返し方】
     2) その根拠になるもの（英文・本文・図・表・定義・条件など）
   指示文と根拠が離れているときは、間をふくめて1つの大きな枠にする。指示文が問題のすぐ上にあるなら、rect のほうに指示文までふくめてもよい
 ・「何をする問題か」が rect だけで分からないものは作らない。かならず rect か detail のどちらかに指示文が入るようにする
+・unit … その問題の単元名（章・節の名前。わかるときだけ）
 ・cause … ${CAUSES.join('／')} から1つ
 ・memo … まちがえた理由を一言
 ・answer … 正しい答えと、短い解説（わかる範囲で）`;
@@ -199,7 +201,7 @@ async function register(box, book, list) {
       const cause = CAUSES.includes(r.it.cause) ? r.it.cause : null;
       const ans = [r.it.answer, r.it.explain].filter(Boolean).map(String).join('\n\n');
       made.push(await addMissFromBook(book, r.pg.uid, r.rect, cause, {
-        memo: String(r.it.memo || '').trim(), answer: ans.trim(), detail,
+        memo: String(r.it.memo || '').trim(), answer: ans.trim(), unit: String(r.it.unit || '').trim().slice(0, 40), detail,
       }));
     }
   } catch (e) {

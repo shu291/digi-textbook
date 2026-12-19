@@ -9,7 +9,7 @@ import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
 import { openClaudeImport, copyPrompt } from './claudeimport.js';
 import { openTodaySend } from './todaysend.js';
-import { statsHtml, bindStats } from './stats.js';
+import { statsHtml, bindStats, makeUnitOf } from './stats.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, deleteMissNote, noteCropUrl,
   INTERVALS, daysUntil, today, startOfDay, recentHtml,
@@ -22,7 +22,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.70'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.71'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -233,7 +233,7 @@ async function renderMissView() {
     : waiting ? `<button class="btn rv-start" id="rvStart">先に練習する（${waiting}問・予定は進まない）</button>` : '';
 
   if (missTab === 'stats') {
-    wrap.innerHTML = `${tabBar()}<div class="st-wrap">${statsHtml(everyNote, subjOf)}</div>`;
+    wrap.innerHTML = `${tabBar()}<div class="st-wrap">${statsHtml(everyNote, subjOf, await makeUnitOf(everyNote))}</div>`;
     $$('.mt-tabs button', wrap).forEach(b => { b.onclick = () => { missTab = b.dataset.mt; renderMissView(); }; });
     bindStats(wrap, everyNote);
     updateMissBadge(everyDue);

@@ -2,6 +2,7 @@
 import { openReview, fmtSec } from './review.js';
 import { SUBJECTS, escapeHtml } from './util.js';
 import { startOfDay, today, INTERVALS } from './misslink.js';
+import { Books, Pages } from './db.js';
 
 const DAY = 86400000;
 const pct = (a, b) => (b ? Math.round((a / b) * 100) : null);
@@ -17,7 +18,23 @@ function stat(n) {
 
 const bar = (v, max, cls = '') => `<i class="st-bar ${cls}" style="width:${max ? Math.max(2, Math.round((v / max) * 100)) : 0}%"></i>`;
 
-export function statsHtml(all, subjOf) {
+// 問題の単元: 登録時に入れた単元があればそれ。なければ、その本の目次（章）のうち、そのページを含むもの
+export async function makeUnitOf(all) {
+  const ctx = new Map();
+  for (const id of new Set(all.map(n => n.ref.bookId))) {
+    const [b, pages] = await Promise.all([Books.get(id), Pages.byBook(id)]);
+    ctx.set(id, { toc: [...(b?.toc || [])].sort((x, y) => x.page - y.page), byUid: new Map(pages.filter(p => p.uid).map(p => [p.uid, p.pageNo])) });
+  }
+  return n => {
+    if (n.unit) return n.unit;
+    const c = ctx.get(n.ref.bookId);
+    const pg = c?.byUid.get(n.ref.pageUid);
+    const t = c && pg ? [...c.toc].reverse().find(x => x.page <= pg) : null;
+    return t ? t.title : '';
+  };
+}
+
+export function statsHtml(all, subjOf, unitOf = () => '') {
   const S = all.map(stat);
   const tries = S.reduce((a, s) => a + s.tries, 0);
   const oks = S.reduce((a, s) => a + s.ok, 0);
@@ -81,7 +98,23 @@ export function statsHtml(all, subjOf) {
     <b>${escapeHtml(s.n.ref.bookTitle)}</b><span>${s.n.cause && s.n.cause !== '未分類' ? escapeHtml(s.n.cause) : ''}</span>
     <em>○${s.ok} ×${s.ng}</em><small>${extra}</small></button>`;
 
+  // 苦手な単元（本＋単元でまとめる。まちがえた回数が多い順）
+  const U = {};
+  for (const s of S) {
+    const u = unitOf(s.n);
+    if (!u) continue;
+    const k = s.n.ref.bookTitle + '\u0000' + u;
+    (U[k] ||= { book: s.n.ref.bookTitle, unit: u, n: 0, tries: 0, ok: 0, ng: 0 });
+    U[k].n++; U[k].tries += s.tries; U[k].ok += s.ok; U[k].ng += s.ng;
+  }
+  const uList = Object.values(U).sort((a, b) => (b.ng - a.ng) || (b.n - a.n)).slice(0, 8);
+  const maxU = Math.max(1, ...uList.map(u => u.n));
+  const units = uList.length ? uList.map(u => `<div class="st-row"><span class="st-name wide"><b>${escapeHtml(u.unit)}</b><small class="st-sub">${escapeHtml(u.book)}</small></span>
+      <span class="st-track">${bar(u.n, maxU)}</span><span class="st-val">${u.n}問<small>正答率 ${pctText(pct(u.ok, u.tries))}</small></span></div>`).join('')
+    : '<p class="miss-empty">単元がまだ分かりません。本の目次（章）を入れるか、登録のときに単元を書くと出ます</p>';
+
   return `${head}${daily}
+    <section class="st-sec"><h3>苦手な単元</h3>${units}</section>
     ${subj ? `<section class="st-sec"><h3>教科別の正答率</h3>${subj}</section>` : ''}
     <section class="st-sec"><h3>まちがえた原因</h3>${cause}</section>
     ${bookRows ? `<section class="st-sec"><h3>本別</h3>${bookRows}</section>` : ''}

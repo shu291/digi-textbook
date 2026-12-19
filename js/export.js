@@ -15,11 +15,11 @@ function loadImage(blob) {
 }
 
 // 1ページ分: ページ画像 + 書きこみ を合成した JPEG を返す
-async function renderPage(bookId, pageNo, layer = 0) {
+async function renderPage(bookId, pageNo, layer = 0, maxLong = MAX_LONG) {
   const rec = await Images.get(bookId, pageNo);
   if (!rec?.blob) throw new Error(`${pageNo}ページの画像が見つかりません`);
   const img = await loadImage(rec.blob);
-  const k = Math.min(1, MAX_LONG / Math.max(img.naturalWidth, img.naturalHeight));
+  const k = Math.min(1, maxLong / Math.max(img.naturalWidth, img.naturalHeight));
   const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
   const cv = document.createElement('canvas');
   cv.width = w; cv.height = h;
@@ -79,10 +79,10 @@ function buildPdf(pages) {
 }
 
 // items = [{ p: ページ番号, l: 0=原本 / 1以上=白紙コピーの番号 }, ...] を書きこみ込みのPDFにする
-export async function makePdf(bookId, items, onProgress) {
+export async function makePdf(bookId, items, onProgress, opts = {}) {
   const pages = [];
   for (const it of items) {
-    pages.push(await renderPage(bookId, it.p, it.l || 0));
+    pages.push(await renderPage(bookId, it.p, it.l || 0, opts.maxLong || MAX_LONG));
     onProgress?.(pages.length, items.length);
   }
   return buildPdf(pages);

@@ -175,7 +175,7 @@ export function endStroke(cancel = false, screenW = 0) {
     return;
   }
   if (s.tool === 'pen' && s.pts.length > 1) inkSegment(true);
-  const scrubbed = s.tool === 'pen' && screenW && scrub(s, screenW);
+  const scrubbed = (s.tool === 'pen' || s.tool === 'marker') && screenW && scrub(s, screenW);
   live = null;
   if (!scrubbed) pushUndo({ type: 'add', stroke: s });
   if (scrubbed || s.tool !== 'pen') scheduleRedraw(); // ペンは描き足しずみなので全体の描き直しは要らない
@@ -184,13 +184,13 @@ export function endStroke(cancel = false, screenW = 0) {
 
 export const isMidStroke = () => !!live;
 
-// ペンでぐしゃぐしゃ塗ったら、下のペンの線を消す（塗った線も残さない）
+// ペン（マーカー）でぐしゃぐしゃ塗ったら、下の同じ道具の線を消す（塗った線も残さない）
 function scrub(s, screenW) {
   const k = screenW * (cur.h / cur.w);
   const px = x => x.pts.map(([a, b]) => [a * screenW, b * k]);
   if (!looksLikeScribble(px(s))) return false; // 普通の字は、ここで終わり（ほかの線を調べない）
   const before = cur.list.filter(x => x !== s);
-  const pens = before.filter(x => x.tool === 'pen');
+  const pens = before.filter(x => x.tool === s.tool); // ペンはペン、マーカーはマーカーだけを消す
   const hits = scribbleHits(px(s), pens.map(px)).map(i => pens[i]);
   if (!hits.length) return false;
   const items = before.map((stroke, index) => ({ stroke, index })).filter(i => hits.includes(i.stroke));

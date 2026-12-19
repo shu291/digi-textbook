@@ -3,6 +3,8 @@ import { openDb, Books, Pages, Images, Strokes, Prefs } from './db.js';
 import { importPdf, appendPdf, insertAppended, rotateBook, makePdfPreview, makeCoverBlob } from './importer.js';
 import { queueOcr, cancelOcr, dropOcr, resumeOcr, isOcrQueued, ocrJob, searchAll, ocrStatus } from './ocr.js';
 import { initReader, openBook } from './reader.js';
+import { cloudConfigured, preloadCloud, waitUser, signIn, signOut, makeBackend } from './cloud.js';
+import { syncAll } from './sync.js';
 import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
 import {
@@ -17,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.39'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.51'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -37,6 +39,7 @@ async function init() {
   resumeOcr().catch(e => console.error(e));
   window.addEventListener('online', () => resumeOcr().catch(e => console.error(e)));
   window.addEventListener('shelf-refresh', () => renderShelf());
+  setupAutoSync();
   window.addEventListener('rotate-request', async e => {
     const book = await Books.get(e.detail);
     if (book) rotateFlow(book);
@@ -270,6 +273,27 @@ function renderSubjectBar(books) {
   });
 }
 
+// 表紙が無い本（壊れた表紙を外した本など）の表紙を、1ページ目から作り直す。1回の起動で1冊につき1回だけ試す
+const coverTried = new Set();
+async function repairCovers(books) {
+  let fixed = 0;
+  for (const b of books) {
+    if (b.cover || b.coverCustom || coverTried.has(b.id)) continue;
+    coverTried.add(b.id);
+    try {
+      const rec = await Images.get(b.id, 1);
+      if (!rec?.blob) continue;
+      const fresh = await Books.get(b.id);
+      if (!fresh || fresh.cover) continue;
+      fresh.cover = await makeCoverBlob(rec.blob);
+      await Books.put(fresh);
+      const u = coverUrls.get(b.id); if (u) { URL.revokeObjectURL(u); coverUrls.delete(b.id); }
+      fixed++;
+    } catch (e) { console.warn('表紙を作り直せませんでした', b.title, e); }
+  }
+  return fixed;
+}
+
 async function renderShelf() {
   const grid = $('#bookGrid');
   const books = (await Books.all()).sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0));
@@ -331,6 +355,7 @@ async function renderShelf() {
       openBook(id);
     };
   });
+  repairCovers(books).then(n => { if (n) renderShelf(); });
   $$('.book-menu', grid).forEach(btn => {
     btn.onclick = async e => {
       e.stopPropagation();
@@ -932,11 +957,96 @@ async function runGlobalSearch() {
 }
 
 // ============================================================ 設定
+// ============================================================ 他の端末との同期（Firebase）
+let syncing = false;
+let lastPushAt = 0;
+
+// ログイン済みなら、起動時に1回「取りこみ＋送信」。アプリを閉じる/隠すときに「送信だけ」。
+async function setupAutoSync() {
+  if (!cloudConfigured()) return;
+  const pendingLogin = await Prefs.get('syncPending', false); // ログイン画面から戻ってきた直後
+  if (!pendingLogin && !(await Prefs.get('syncOn', false))) return;
+  try {
+    const user = await waitUser();
+    if (pendingLogin) {
+      await Prefs.set('syncPending', false);
+      if (user) { await Prefs.set('syncOn', true); toast(`✅ ログインしました（${user.email || user.displayName}）`, 5000); }
+    }
+    if (!user) return;
+    const r = await runSync({ pull: true, quiet: true });
+    if (r?.pulled) await renderShelf();
+  } catch (e) { console.warn('自動同期できませんでした', e); }
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden' || Date.now() - lastPushAt < 30000) return;
+    runSync({ pull: false, quiet: true }).catch(() => {});
+  });
+}
+
+async function runSync({ pull, quiet = false, onProgress } = {}) {
+  if (syncing) return null;
+  syncing = true;
+  try {
+    const be = await makeBackend();
+    const stat = await syncAll(be, { pull, onProgress });
+    lastPushAt = Date.now();
+    await Prefs.set('lastSyncAt', lastPushAt);
+    await Prefs.set('lastSyncInfo', { at: lastPushAt, pull, pushed: stat.pushed, pulled: stat.pulled, books: stat.books, cloud: stat.cloud, error: stat.error || null });
+    if (!quiet) {
+      let msg = stat.error ? '同期できなかった本があります' : '同期しました';
+      if (stat.remoteOnly.length) msg += `（他の端末にだけある本: ${stat.remoteOnly.join('、')}。同じPDFを取り込むと反映されます）`;
+      toast(msg, stat.remoteOnly.length ? 6000 : 2400);
+    }
+    return stat;
+  } catch (e) {
+    await Prefs.set('lastSyncInfo', { at: Date.now(), failed: e?.code || e?.message || String(e) });
+    throw e;
+  } finally { syncing = false; }
+}
+
+// 「同期の状態」: どの本がクラウドにあるか・エラーは何か（同期されないときの原因探し用）
+function syncDetailHtml(info) {
+  if (!info) return '';
+  const when = new Date(info.at).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  if (info.failed) return `<p class="sync-info err">⚠️ 最後の同期（${when}）が失敗: <b>${escapeHtml(info.failed)}</b></p>`;
+  const rows = (info.books || []).map(b =>
+    `<li>${b.err ? '⚠️' : b.inCloud ? '🔗' : '🆕'} ${escapeHtml(b.title)}（${b.pageCount}p）<small>${
+      b.err ? ' エラー: ' + escapeHtml(b.err) : b.inCloud ? ' 他の端末と同じ本' : ' クラウドに無かったので送信'}${
+      b.notes || b.miss ? `<br>付箋 ${b.notes?.local ?? 0}（クラウド${b.notes?.cloud ?? 0}）・ミス ${b.miss?.local ?? 0}（クラウド${b.miss?.cloud ?? 0}）` : ''}</small></li>`).join('');
+  const cloud = (info.cloud || []).map(c => `<li>${escapeHtml(c.title)}（${c.pageCount ?? '?'}p）</li>`).join('');
+  return `<details class="sync-info"><summary>同期の状態（${when}・送信${info.pushed || 0}／受信${info.pulled || 0}）${info.error ? ' ⚠️' : ''}</summary>
+    <p><b>この端末の本</b></p><ul>${rows || '<li>なし</li>'}</ul>
+    <p><b>クラウドにある本</b>（タイトルとページ数が同じ本が同じ本）</p><ul>${cloud || '<li>なし</li>'}</ul></details>`;
+}
+
+function syncCardHtml(user, lastAt, info) {
+  if (!cloudConfigured()) {
+    return `<div class="setting-card"><b>他の端末と同期</b>
+      <p><small>Firebase の設定がまだ入っていません（js/firebase-config.js）。入れると、Google ログインでスマホとパソコンの記録がそろいます</small></p></div>`;
+  }
+  if (!user) {
+    return `<div class="setting-card"><b>他の端末と同期</b>
+      <p><small>Google でログインすると、学習記録・しおり・目次・書き込み・付箋が端末どうしでそろいます（ページ画像は各端末で同じPDFを取り込んでください）</small></p>
+      <div class="modal-btns left"><button class="btn prime" id="stSignIn">Google でログイン</button></div></div>`;
+  }
+  const when = lastAt ? new Date(lastAt).toLocaleString('ja-JP', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'まだ';
+  return `<div class="setting-card"><b>他の端末と同期</b>
+    <div class="setting-row"><span>✅ ログイン中: ${escapeHtml(user.email || user.displayName || '')}</span></div>
+    <div class="setting-row"><small>最後に同期: ${when}</small></div>
+    <div class="modal-btns left">
+      <button class="btn prime" id="stSyncNow">いま同期</button>
+      <button class="btn ghost" id="stSignOut">ログアウト</button>
+    </div>${syncDetailHtml(info)}</div>`;
+}
+
 async function openSettings() {
   let est = {};
   let persisted = false;
   try { est = await navigator.storage.estimate(); } catch { /* 未対応 */ }
   try { persisted = await navigator.storage.persisted(); } catch { /* 未対応 */ }
+  preloadCloud();
+  let syncUser = null;
+  if (cloudConfigured() && (await Prefs.get('syncOn', false))) { try { syncUser = await Promise.race([waitUser(), new Promise(r => setTimeout(() => r(null), 3000))]); } catch { /* 未接続 */ } }
+  const lastSyncAt = await Prefs.get('lastSyncAt', 0);
   const books = await Books.all();
   const pct = est.quota ? Math.min(100, Math.round((est.usage / est.quota) * 100)) : 0;
 
@@ -954,6 +1064,7 @@ async function openSettings() {
       <span><b>指で描く</b><br><small>OFF = Apple Pencil専用（指はスクロール）</small></span>
       <input type="checkbox" id="stFinger" ${drawState.fingerDraw ? 'checked' : ''}>
     </label>
+    ${syncCardHtml(syncUser, lastSyncAt, await Prefs.get('lastSyncInfo', null))}
     <div class="setting-card">
       <b>書き込みのバックアップ</b>
       <p><small>書き込み・目次・しおり・文字データをファイルに保存できます（ページ画像はふくまれません。復元は同じPDFを取り込んでから）</small></p>
@@ -963,7 +1074,7 @@ async function openSettings() {
         <input type="file" id="stImportFile" accept="application/json,.json" hidden>
       </div>
     </div>
-    <p class="modal-note">じぶん教科書 ${APP_VER} ・ 教科書 ${books.length}冊<br>データはこの端末の中だけに保存されます</p>
+    <p class="modal-note">じぶん教科書 ${APP_VER} ・ 教科書 ${books.length}冊<br>${cloudConfigured() ? '同期をオンにしたときだけ、軽いデータがクラウドに送られます' : 'データはこの端末の中だけに保存されます'}</p>
     <div class="modal-btns"><button class="btn prime" data-x>閉じる</button></div>`);
   box.querySelector('[data-x]').onclick = closeModal;
   box.querySelector('#stPersist')?.addEventListener('click', async () => {
@@ -974,6 +1085,31 @@ async function openSettings() {
     drawState.fingerDraw = e.target.checked;
     Prefs.set('fingerDraw', drawState.fingerDraw);
   };
+  box.querySelector('#stSignIn')?.addEventListener('click', async () => {
+    try {
+      const pending = signIn(); // 押した直後に呼ぶ（間に await を挟まない）
+      Prefs.set('syncPending', true); // 別ページへ移る方式のとき、戻ってきたあとに続きをやるための印
+      toast('ログイン画面を開いています…', 4000);
+      await pending;
+      const user = await waitUser();
+      if (!user) return;
+      await Prefs.set('syncOn', true);
+      await Prefs.set('syncPending', false);
+      toast(`✅ ログインしました（${user.email || user.displayName}）。同期しています…`, 8000);
+      await runSync({ pull: true, quiet: true });
+      toast(`✅ ログインして同期しました（${user.email || user.displayName}）`, 5000);
+      await renderShelf();
+      closeModal(); openSettings();
+    } catch (err) { toast(`ログインできませんでした: ${err?.code || err?.message || err}`, 6000); }
+  });
+  box.querySelector('#stSyncNow')?.addEventListener('click', async e => {
+    e.target.disabled = true;
+    try { await runSync({ pull: true }); await renderShelf(); closeModal(); openSettings(); }
+    catch (err) { e.target.disabled = false; toast(`同期できませんでした: ${err?.code || err?.message || err}`, 6000); }
+  });
+  box.querySelector('#stSignOut')?.addEventListener('click', async () => {
+    await signOut(); await Prefs.set('syncOn', false); toast('ログアウトしました'); closeModal(); openSettings();
+  });
   box.querySelector('#stExport').onclick = exportBackup;
   box.querySelector('#stImport').onclick = () => box.querySelector('#stImportFile').click();
   box.querySelector('#stImportFile').onchange = e => {
@@ -991,8 +1127,8 @@ async function exportBackup() {
     const pages = await Pages.byBook(b.id);
     data.books.push({
       title: b.title, subject: b.subject, pageCount: b.pageCount,
-      toc: b.toc, bookmarks: b.bookmarks, lastPage: b.lastPage,
-      strokes: strokes.map(s => ({ pageNo: s.pageNo, list: s.list })),
+      toc: b.toc, bookmarks: b.bookmarks, study: b.study || [], lastPage: b.lastPage,
+      strokes: strokes.filter(s => s.list?.length).map(s => ({ pageNo: s.pageNo, list: s.list })),
       notes: await Prefs.get(`notes:${b.id}`, {}),
       texts: pages.filter(p => p.text).map(p => ({ pageNo: p.pageNo, text: p.text, textSource: p.textSource })),
     });
@@ -1031,6 +1167,7 @@ async function importBackup(file) {
     if (bb.notes && Object.keys(bb.notes).length) await Prefs.set(`notes:${match.id}`, bb.notes);
     if (bb.toc?.length) match.toc = bb.toc;
     if (bb.bookmarks?.length) match.bookmarks = bb.bookmarks;
+    if (bb.study?.length) match.study = bb.study;
     if (bb.lastPage) match.lastPage = bb.lastPage;
     await Books.put(match);
     restored++;

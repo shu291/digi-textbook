@@ -18,6 +18,7 @@ const C = {
   z: 1,                 // 紙の拡大率
   color: COLORS[0],
   eraser: false,
+  eraserOnce: false,    // トントンで消しゴムにしたとき: 1回消したらペンにもどる
   size: 0.42,           // 画面に占める割合
 };
 
@@ -42,9 +43,9 @@ export function initCalc({ penDetected }) {
   // bookId が null のときは保存しない、使い捨ての紙
   el.close.onclick = closeCalc;
   $$('#calcPane [data-calc-color]').forEach(b => {
-    b.onclick = () => { C.color = b.dataset.calcColor; C.eraser = false; syncButtons(); };
+    b.onclick = () => { C.color = b.dataset.calcColor; C.eraser = false; C.eraserOnce = false; syncButtons(); };
   });
-  el.eraser.onclick = () => { C.eraser = !C.eraser; syncButtons(); };
+  el.eraser.onclick = () => { C.eraser = !C.eraser; C.eraserOnce = false; syncButtons(); }; // ボタンで選んだ消しゴムは、戻すまで続く
   el.undo.onclick = undo;
   el.clear.onclick = clearAll;
   el.zoom.onclick = () => { // 倍率の表示を押すと100%に戻る
@@ -69,7 +70,7 @@ export async function loadCalc(bookId) {
   C.undo = [];
   C.ox = C.oy = 0;
   C.z = 1;
-  C.eraser = false;
+  C.eraser = false; C.eraserOnce = false;
   if (!bookId) return;
   const saved = await Prefs.get(KEY(bookId));
   if (C.bookId !== bookId || !saved) return;
@@ -239,8 +240,16 @@ function bindPaper() {
   const cv = el.cv;
   const fingers = new Map();
   let pen = null; // 描いている指/ペン: { id, stroke }
-  const penTap = createPenTap();
-  const fingerTap = createPenTap(); // 書かない指（ずらす指）の2回タップ
+  // 指のトントンは、ペン先より少しゆっくりでも拾う（タップ 0.22秒まで・2回目まで 0.38秒）
+  const FINGER_TAP = { finger: { ms: 220, gap: 380 } };
+  const penTap = createPenTap(FINGER_TAP);
+  const fingerTap = createPenTap(FINGER_TAP); // 書かない指（ずらす指）の2回タップ
+  // トントンで消しゴムを切り替える。消しゴムにしたときは、1回消したらペンにもどる
+  const tapToggle = () => {
+    C.eraser = !C.eraser;
+    C.eraserOnce = C.eraser;
+    toast(C.eraser ? '消しゴム（1回消すとペンにもどる）' : 'ペン');
+  };
 
   // iPad の「スクリブル」や長押しメニューに横取りされないようにする
   cv.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
@@ -325,16 +334,19 @@ function bindPaper() {
   const end = e => {
     if (fingers.delete(e.pointerId)) {
       if (e.type !== 'pointerup') fingerTap.cancel();
-      else if (fingerTap.up()) { C.eraser = !C.eraser; toast(C.eraser ? '消しゴム' : 'ペン'); }
+      else if (fingerTap.up()) tapToggle();
     }
     if (pen && e.pointerId === pen.id) {
       const tap = e.type === 'pointerup' ? penTap.up() : (penTap.cancel(), null);
       if (tap) { // ペン先トントン: 付いた点や消えた線を戻して、消しゴムを切り替える
         C.list = C.list.filter(s => s !== pen.stroke);
         while (C.undo.length && C.undo[C.undo.length - 1] !== tap.mark) revert(C.undo.pop());
-        C.eraser = !C.eraser;
-        toast(C.eraser ? '消しゴム' : 'ペン');
+        tapToggle();
         redraw();
+      } else if (!pen.stroke && C.eraser && C.eraserOnce) {
+        // 消しゴムで1回なぞり終えた → ペンにもどる
+        C.eraser = false; C.eraserOnce = false;
+        toast('ペン');
       } else if (pen.stroke) {
         if (!scrub(pen.stroke)) C.undo.push({ type: 'add', stroke: pen.stroke });
         redraw();

@@ -69,10 +69,32 @@ export async function dbDelByBook(name, bookId) {
   });
 }
 
+// 同期用: 「目次・しおり・学習記録・名前」が変わった時刻（metaAt）を、保存のたびに自動で付ける。
+// metaSig が無い古いデータは時刻を 0（＝いつ変えたか不明）にして、同期の初回に中身を合流させる。
+function metaSig(b) {
+  return JSON.stringify([b.title, b.subject, b.toc || [], b.bookmarks || [], b.study || []]);
+}
+
 export const Books = {
   get: id => dbGet('books', id),
   all: () => dbAll('books'),
-  put: b => dbPut('books', b),
+  async put(b) {
+    const sig = metaSig(b);
+    if (b.metaSig !== sig) {
+      b.metaAt = b.metaSig === undefined ? (b.metaAt || 0) : Date.now();
+      b.metaSig = sig;
+    }
+    try {
+      return await dbPut('books', b);
+    } catch (e) {
+      // iPhone では、保存済みの表紙の画像データが壊れていて、本の記録ごと書き戻せなくなることがある
+      // （"Error preparing Blob/File data to be stored in object store"）。表紙だけ外して保存し、
+      // 表紙は本棚を開いたときに1ページ目から作り直す。
+      if (!b.cover || !/blob|file data/i.test(String(e?.message))) throw e;
+      delete b.cover;
+      return dbPut('books', b);
+    }
+  },
   async remove(id) {
     await dbDelByBook('images', id);
     await dbDelByBook('pages', id);
@@ -97,8 +119,11 @@ export const Images = {
 export const Strokes = {
   get: (bookId, pageNo) => dbGet('strokes', [bookId, pageNo]),
   byBook: bookId => dbAllByBook('strokes', bookId),
-  put: r => dbPut('strokes', r),
-  del: (bookId, pageNo) => dbDel('strokes', [bookId, pageNo]),
+  // 同期のため、書き込みには更新時刻を付ける。消したときは空の記録（墓標）を残し、他の端末にも消えたことを伝える。
+  put: r => dbPut('strokes', { ...r, updatedAt: Date.now() }),
+  putRaw: r => dbPut('strokes', r), // 同期で受け取った記録をそのまま置く（時刻を変えない）
+  del: (bookId, pageNo) => dbPut('strokes', { bookId, pageNo, list: [], updatedAt: Date.now() }),
+  rawDel: (bookId, pageNo) => dbDel('strokes', [bookId, pageNo]),
 };
 
 export const Prefs = {
@@ -106,5 +131,10 @@ export const Prefs = {
     const r = await dbGet('prefs', key);
     return r ? r.value : fallback;
   },
-  set: (key, value) => dbPut('prefs', { key, value }),
+  putRaw: (key, value) => dbPut('prefs', { key, value }), // 同期で受け取った値をそのまま置く（付箋の時刻を進めない）
+  async set(key, value) {
+    await dbPut('prefs', { key, value });
+    // 付箋が変わった時刻（同期用）
+    if (key.startsWith('notes:')) await dbPut('prefs', { key: 'notesAt:' + key.slice(6), value: Date.now() });
+  },
 };

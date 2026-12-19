@@ -21,7 +21,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.66'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.67'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;

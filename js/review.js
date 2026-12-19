@@ -161,7 +161,7 @@ async function next() {
     ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}`;
   labelButtons(item);
   el.main.innerHTML = '';
-  el.ans.hidden = !(note.answer || note.explain || (note.history || []).length);
+  el.ans.hidden = !(note.answer || note.explain || note.memo || (note.history || []).length);
 
   const [pageNo, book] = await Promise.all([
     resolvePage(note.ref.bookId, note.ref.pageUid), Books.get(note.ref.bookId),
@@ -201,7 +201,7 @@ async function showQuestion() {
     if (du) { R.urls.push(du); detailHtml = `<div class="rv-detail"><small>くわしい問題文</small><img src="${du}" alt="くわしい問題文"></div>`; }
   }
   resetZoom();
-  el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題">${memoHtml(note)}</div>`;
+  el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題"></div>`;
   attachInk();
 }
 

@@ -556,12 +556,14 @@ export async function rotateBook(book, quarterTurns, { from = 1, to = 0, onProgr
 
       // 書き込みも一緒に回す（座標は 0..1 正規化なので式だけで変換できる）
       const sRec = await Strokes.get(book.id, i);
-      if (sRec?.list?.length) {
+      if (sRec?.list?.length || sRec?.copies?.some(l => l?.length)) {
         const ratio = sw / sh; // 90°系では「太さ=ページ幅比」の基準幅が変わるため補正
-        for (const s of sRec.list) {
-          s.pts = s.pts.map(([x, y]) =>
-            turns === 1 ? [1 - y, x] : turns === 2 ? [1 - x, 1 - y] : [y, 1 - x]);
-          if (turns !== 2) s.size = s.size * ratio;
+        for (const list of [sRec.list || [], ...(sRec.copies || [])]) { // 白紙コピーの書きこみもいっしょに
+          for (const s of list || []) {
+            s.pts = s.pts.map(([x, y]) =>
+              turns === 1 ? [1 - y, x] : turns === 2 ? [1 - x, 1 - y] : [y, 1 - x]);
+            if (turns !== 2) s.size = s.size * ratio;
+          }
         }
         await Strokes.put(sRec);
       }

@@ -19,7 +19,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.51'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.52'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -1128,7 +1128,7 @@ async function exportBackup() {
     data.books.push({
       title: b.title, subject: b.subject, pageCount: b.pageCount,
       toc: b.toc, bookmarks: b.bookmarks, study: b.study || [], lastPage: b.lastPage,
-      strokes: strokes.filter(s => s.list?.length).map(s => ({ pageNo: s.pageNo, list: s.list })),
+      strokes: strokes.filter(s => s.list?.length || s.copies?.some(l => l?.length)).map(s => ({ pageNo: s.pageNo, list: s.list || [], ...(s.copies?.some(l => l?.length) ? { copies: s.copies } : {}) })),
       notes: await Prefs.get(`notes:${b.id}`, {}),
       texts: pages.filter(p => p.text).map(p => ({ pageNo: p.pageNo, text: p.text, textSource: p.textSource })),
     });
@@ -1158,7 +1158,11 @@ async function importBackup(file) {
     const match = books.find(b => b.title === bb.title && b.pageCount === bb.pageCount);
     if (!match) { skipped.push(bb.title); continue; }
     for (const s of bb.strokes || []) {
-      await Strokes.put({ bookId: match.id, pageNo: s.pageNo, list: s.list });
+      await Strokes.put({ bookId: match.id, pageNo: s.pageNo, list: s.list, ...(s.copies ? { copies: s.copies } : {}) });
+      if (s.copies?.length) {
+        const pr = await Pages.get(match.id, s.pageNo);
+        if (pr) { pr.copies = Math.max(pr.copies || 0, s.copies.length); await Pages.put(pr); }
+      }
     }
     for (const t of bb.texts || []) {
       const p = await Pages.get(match.id, t.pageNo);

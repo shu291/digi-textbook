@@ -9,6 +9,7 @@ import { initReview, openReview, fmtSec } from './review.js';
 import { drawState } from './draw.js';
 import { openClaudeImport, copyPrompt } from './claudeimport.js';
 import { openTodaySend } from './todaysend.js';
+import { statsHtml, bindStats } from './stats.js';
 import {
   bookMissNotes, dueMissNotes, getMissNote, deleteMissOfBook, deleteMissNote, noteCropUrl,
   INTERVALS, daysUntil, today, startOfDay, recentHtml,
@@ -21,7 +22,7 @@ import {
 const coverUrls = new Map(); // bookId -> objectURL
 
 // ============================================================ 起動
-const APP_VER = 'v1.68'; // 版を上げるときは sw.js の VER も一緒に
+const APP_VER = 'v1.70'; // 版を上げるときは sw.js の VER も一緒に
 
 async function init() {
   $('#appVer').textContent = APP_VER;
@@ -145,12 +146,17 @@ let missSubject = null; // 復習で見ている教科（'all' はぜんぶ）
 
 const lastSec = n => [...(n.history || [])].reverse().find(h => h.sec)?.sec || 0;
 
+let missTab = 'list'; // 'list'（復習）か 'stats'（統計）
+const tabBar = () => `<div class="mt-tabs">
+  <button class="${missTab === 'list' ? 'active' : ''}" data-mt="list">復習</button>
+  <button class="${missTab === 'stats' ? 'active' : ''}" data-mt="stats">統計</button></div>`;
 const claudeBar = `<div class="ci-bar">
   <button class="btn" id="ciImport">Claudeから取りこむ</button>
   <button class="btn ghost" id="ciPrompt">指示文をコピー</button>
   <button class="btn ghost" id="ciProject">Project用の設定文をコピー</button>
   <button class="btn" id="ciToday">きょうの分をまとめて送る</button></div>`;
 function bindClaudeBar(wrap) {
+  $$('.mt-tabs button', wrap).forEach(b => { b.onclick = () => { missTab = b.dataset.mt; renderMissView(); }; });
   $('#ciImport', wrap).onclick = openClaudeImport;
   $('#ciPrompt', wrap).onclick = () => copyPrompt('pdf');
   $('#ciProject', wrap).onclick = () => copyPrompt('project');
@@ -173,7 +179,7 @@ async function renderMissView() {
         <p>教科書を開いて、まちがえた問題を <b>✗ボタン → 四角く囲んで登録</b>。<br>
         1→3→7→16→35日の間隔で、ここに復習として出てきます。</p>
       </div>
-      ${claudeBar}`;
+      ${tabBar()}${claudeBar}`;
     bindClaudeBar(wrap);
     updateMissBadge(0);
     return;
@@ -186,6 +192,7 @@ async function renderMissView() {
   if (!usedSj.some(s => s.id === missSubject)) missSubject = 'all';
   const sjBar = `<div class="sj-bar">${[{ id: 'all', name: 'すべて', color: 'var(--prime)', n: all.length }, ...usedSj].map(s =>
     `<button class="sj ${s.id === missSubject ? 'active' : ''}" data-id="${s.id}" style="--sc:${s.color}">${s.name}<small>${s.n}</small></button>`).join('')}</div>`;
+  const everyNote = all;
   if (missSubject !== 'all') all = all.filter(n => subjOf(n) === missSubject);
 
   const t = today();
@@ -225,8 +232,15 @@ async function renderMissView() {
     ? `<button class="btn prime rv-start" id="rvStart">きょうの復習をはじめる（${due.length}問）</button>`
     : waiting ? `<button class="btn rv-start" id="rvStart">先に練習する（${waiting}問・予定は進まない）</button>` : '';
 
+  if (missTab === 'stats') {
+    wrap.innerHTML = `${tabBar()}<div class="st-wrap">${statsHtml(everyNote, subjOf)}</div>`;
+    $$('.mt-tabs button', wrap).forEach(b => { b.onclick = () => { missTab = b.dataset.mt; renderMissView(); }; });
+    bindStats(wrap, everyNote);
+    updateMissBadge(everyDue);
+    return;
+  }
   wrap.innerHTML = `
-    ${claudeBar}
+    ${tabBar()}${claudeBar}
     ${sjBar}
     ${start}
     <p class="rv-plan">あした ${within(1)}問 ・ 7日以内 ${within(7)}問 ・ 定着 ${done.length}問<br>

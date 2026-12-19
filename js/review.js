@@ -24,12 +24,15 @@ let el = {};
 export function initReview() {
   el = {
     root: $('#review'), no: $('#rvNo'), meta: $('#rvMeta'), main: $('#rvMain'),
-    foot: $('#rvFoot'), ok: $('#rvOk'), ng: $('#rvNg'), page: $('#rvPageBtn'), calc: $('#rvCalcBtn'),
+    foot: $('#rvFoot'), ok: $('#rvOk'), ng: $('#rvNg'), page: $('#rvPageBtn'), ans: $('#rvAnsBtn'), calc: $('#rvCalcBtn'),
   };
   $('#rvClose').onclick = closeReview;
   el.calc.onclick = () => (isCalcOpen() ? closeCalc() : openCalc(el.root));
   el.page.onclick = () => {
-    if (R.view == null) { freezeTimer(); showPage(R.pageNo); } else showQuestion();
+    if (R.view == null || R.view === 'ans') { freezeTimer(); showPage(R.pageNo); } else showQuestion();
+  };
+  el.ans.onclick = () => {
+    if (R.view === 'ans') showQuestion(); else { freezeTimer(); showAnswerText(); }
   };
   el.timer = $('#rvTimer');
   el.del = $('#rvDel');
@@ -154,6 +157,7 @@ async function next() {
     ${note.cause && note.cause !== '未分類' ? `<span class="mc-tag">${escapeHtml(note.cause)}</span>` : ''}`;
   labelButtons(item);
   el.main.innerHTML = '';
+  el.ans.hidden = !(note.answer || note.explain);
 
   const [pageNo, book] = await Promise.all([
     resolvePage(note.ref.bookId, note.ref.pageUid), Books.get(note.ref.bookId),
@@ -175,6 +179,7 @@ async function showQuestion() {
   R.view = null;
   el.page.textContent = 'ページ全体を見る';
   el.page.hidden = !R.pageNo;
+  el.ans.textContent = '答えと解説';
   const url = R.pageNo ? await cropRect(note.ref.bookId, R.pageNo, note.ref.rect, 1600) : '';
   if (token !== R.token || R.view != null) return;
   if (!url) {
@@ -195,6 +200,17 @@ async function showQuestion() {
   el.main.innerHTML = `<div class="rv-q">${detailHtml}${detailHtml ? '<small class="rv-lab">問題</small>' : ''}<img src="${url}" alt="問題">${memoHtml(note)}</div>`;
 }
 
+// 貼りつけておいた「答え」と「解説」（テキスト）
+function showAnswerText() {
+  const { note } = R.queue[0];
+  R.view = 'ans';
+  el.page.textContent = 'ページ全体を見る';
+  el.ans.textContent = '問題にもどる';
+  resetZoom();
+  const blk = (t, v) => v ? `<section class="rv-atext"><small>${t}</small><div>${escapeHtml(v)}</div></section>` : '';
+  el.main.innerHTML = `<div class="rv-textpane">${blk('答え', note.answer)}${blk('解説', note.explain)}${memoHtml(note)}</div>`;
+}
+
 const memoHtml = note => note.memo ? `<p class="rv-memo"><small>まちがえた理由</small>${escapeHtml(note.memo)}</p>` : '';
 
 // 答え合わせ用: ページ全体。解答が後ろのページにあるときは前後にめくれる
@@ -203,6 +219,7 @@ async function showPage(pageNo) {
   const { note } = R.queue[0];
   R.view = pageNo;
   el.page.textContent = '問題にもどる';
+  el.ans.textContent = '答えと解説';
   const rec = await Images.get(note.ref.bookId, pageNo);
   if (token !== R.token || R.view !== pageNo || !rec?.blob) return;
   const url = URL.createObjectURL(rec.blob);

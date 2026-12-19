@@ -71,7 +71,7 @@ export async function addMissFromBook(book, pageUid, rect, cause, extra = {}) {
     createdAt: Date.now(),
     subject: subjectOf(book.subject).name,
     cause: cause || '未分類',
-    unit: '',
+    unit: extra.unit || '',
     memo: extra.memo || '',
     answer: extra.answer || '',
     explain: extra.explain || '',

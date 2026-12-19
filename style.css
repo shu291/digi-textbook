@@ -954,3 +954,7 @@ select.miss-memo { padding: 8px; }
 .rv-detail.closed { margin-bottom: 4px; padding-bottom: 2px; }
 .rv-detail.closed img { display: none; }
 .rv-detail.closed .rv-dtoggle { margin-bottom: 0; }
+
+.st-name.wide { display: flex; flex-direction: column; min-width: 0; white-space: normal; }
+.st-sub { color: var(--sub); font-weight: 500; font-size: 10.5px; }
+.st-row .st-name.wide { flex: 0 0 38%; }

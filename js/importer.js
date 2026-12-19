@@ -425,6 +425,77 @@ export async function repairBook(book) {
 }
 
 // ============================================================
+// 記入版（白紙のページに付属させる、書きこみずみのページ）
+// 白紙の画像はそのまま残し、同じ記録の alt に「記入版」を持たせる。
+// ページ番号を動かす操作（並べ替え・差しこみ）では記録ごと動くので、いっしょについていく。
+// 座標がそのまま重なるように、記入版は白紙ページと同じ縦横の大きさに合わせて保存する。
+async function loadImageFile(file) {
+  const img = new Image();
+  const url = URL.createObjectURL(file);
+  try { img.src = url; await img.decode(); } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
+  return img;
+}
+
+// file は画像か PDF。PDF のときは k ページ目 → startPage+k-1 ページに付ける（記入ずみの本を丸ごとスキャンした場合）
+export async function attachAlt(book, startPage, file, { onProgress, isCancelled } = {}) {
+  const isPdf = /\.pdf$/i.test(file.name) || file.type === 'application/pdf';
+  const sources = []; // 各要素: 描画できるもの(画像)を返す関数
+  let doc = null;
+  let total = 1;
+  if (isPdf) {
+    const pdfjs = await loadPdfjs();
+    doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+    total = doc.numPages;
+  }
+  let attached = 0;
+  const tc = document.createElement('canvas');
+  try {
+    for (let i = 0; i < total; i++) {
+      const pageNo = startPage + i;
+      if (pageNo > book.pageCount) break;
+      if (isCancelled?.()) break;
+      const rec = await Images.get(book.id, pageNo);
+      const pageRec = await Pages.get(book.id, pageNo);
+      if (!rec?.blob || !pageRec) continue;
+      let src;
+      if (isPdf) {
+        const page = await doc.getPage(i + 1);
+        const vp1 = page.getViewport({ scale: 1 });
+        const vp = page.getViewport({ scale: PAGE_LONG / Math.max(vp1.width, vp1.height) });
+        tc.width = Math.round(vp.width); tc.height = Math.round(vp.height);
+        const tctx = tc.getContext('2d');
+        tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, tc.width, tc.height);
+        await page.render({ canvasContext: tctx, viewport: vp }).promise;
+        page.cleanup();
+        src = tc;
+      } else {
+        src = await loadImageFile(file);
+      }
+      // 白紙ページと同じ大きさ・同じ縦横比に合わせる（座標が重なるように）
+      const c = document.createElement('canvas');
+      c.width = pageRec.w; c.height = pageRec.h;
+      const cctx = c.getContext('2d');
+      cctx.fillStyle = '#fff'; cctx.fillRect(0, 0, c.width, c.height);
+      cctx.drawImage(src, 0, 0, c.width, c.height);
+      rec.alt = await canvasToBlob(c, 'image/jpeg', 0.85);
+      await Images.put(rec);
+      pageRec.hasAlt = true;
+      await Pages.put(pageRec);
+      attached++;
+      onProgress?.(i + 1, total);
+    }
+  } finally { doc?.destroy(); }
+  return { attached, total: Math.min(total, book.pageCount - startPage + 1) };
+}
+
+export async function removeAlt(book, pageNo) {
+  const rec = await Images.get(book.id, pageNo);
+  if (rec?.alt) { delete rec.alt; await Images.put(rec); }
+  const pageRec = await Pages.get(book.id, pageNo);
+  if (pageRec?.hasAlt) { delete pageRec.hasAlt; await Pages.put(pageRec); }
+}
+
+// ============================================================
 // ページ向きを回転（quarterTurns: 1=右90° / 2=180° / 3=左90°）
 // from〜to のページ範囲だけ回すこともできる（省略時は全ページ）。
 // 画像・サムネ・表紙・書き込み座標をまとめて回して保存し直す。
@@ -460,7 +531,12 @@ export async function rotateBook(book, quarterTurns, { from = 1, to = 0, onProgr
 
       const blob = await canvasToBlob(c, 'image/jpeg', 0.85);
       const thumb = await makeScaled(c, THUMB_W, 0.8);
-      await Images.put({ bookId: book.id, pageNo: i, blob });
+      const newRec = { bookId: book.id, pageNo: i, blob };
+      if (imgRec.alt) { // 記入版もいっしょに回す
+        const aImg = await loadImageFile(imgRec.alt);
+        newRec.alt = await canvasToBlob(rotateOnto(aImg, aImg.naturalWidth, aImg.naturalHeight, turns), 'image/jpeg', 0.85);
+      }
+      await Images.put(newRec);
       pageRec.w = c.width;
       pageRec.h = c.height;
       pageRec.thumb = thumb;

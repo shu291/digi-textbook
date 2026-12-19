@@ -5,7 +5,7 @@ import { drawState, PEN_COLORS, MARKER_COLORS } from './draw.js';
 import { createPenTap, scribbleHits } from './gesture.js';
 import { $, $$, clamp, escapeHtml, toast, openModal, closeModal, confirmDlg } from './util.js';
 import { searchBook, queueOcr, isOcrQueued, ocrJob, ocrStatus } from './ocr.js';
-import { reorderPages, repairBook } from './importer.js';
+import { reorderPages, repairBook, attachAlt, removeAlt } from './importer.js';
 import {
   CAUSES, INTERVALS, addMissFromBook, bookMissNotes,
   resolvePage, cropRect, deleteMissNote, clearCropCache, daysUntil,
@@ -23,7 +23,8 @@ const R = {
   view: { scale: 1, tx: 0, ty: 0 },
   slots: [],            // [{root, box, img, canvas}] × 3 = [prev, cur, next]
   curBox: { left: 0, top: 0, w: 0, h: 0 },
-  pageMeta: new Map(),  // pageNo -> {w, h, thumb, hasText}
+  pageMeta: new Map(),  // pageNo -> {w, h, thumb, hasText, hasAlt}
+  altView: false,       // 記入版を表示しているか
   urls: new Map(),      // pageNo -> objectURL（LRU）
   thumbUrls: new Map(),
   uiVisible: true,
@@ -109,7 +110,9 @@ export async function openBook(bookId, pageNo) {
   R.pageNo = clamp(pageNo || book.lastPage || 1, 1, R.total);
   R.pageMeta.clear();
   const pages = await Pages.byBook(bookId);
-  for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text });
+  for (const p of pages) R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt });
+  R.altView = false;
+  updateAltBtn();
 
   document.body.classList.add('reading');
   setThemeColor('#f7f3ea');
@@ -203,19 +206,21 @@ function setRowBase(dx = 0, transition = false) {
 }
 
 // ============================================================ ページ画像
-async function getUrl(pageNo) {
-  if (R.urls.has(pageNo)) {
-    const u = R.urls.get(pageNo);
-    R.urls.delete(pageNo); R.urls.set(pageNo, u); // LRU 更新
+async function getUrl(pageNo, alt = false) {
+  const key = alt ? -pageNo : pageNo; // 記入版は負の番号で区別して保存
+  if (R.urls.has(key)) {
+    const u = R.urls.get(key);
+    R.urls.delete(key); R.urls.set(key, u); // LRU 更新
     return u;
   }
   const rec = await Images.get(R.book.id, pageNo);
-  if (!rec?.blob) return '';
-  const u = URL.createObjectURL(rec.blob);
-  R.urls.set(pageNo, u);
+  const blob = alt ? rec?.alt : rec?.blob;
+  if (!blob) return alt ? getUrl(pageNo, false) : '';
+  const u = URL.createObjectURL(blob);
+  R.urls.set(key, u);
   while (R.urls.size > 12) {
     const [oldNo, oldUrl] = R.urls.entries().next().value;
-    if (oldNo === pageNo) break;
+    if (oldNo === key) break;
     URL.revokeObjectURL(oldUrl);
     R.urls.delete(oldNo);
   }
@@ -237,7 +242,7 @@ async function setSlot(slot, pageNo, isCurrent) {
   slot.canvas.width = Math.round(meta.w * cScale);
   slot.canvas.height = Math.round(meta.h * cScale);
 
-  const url = await getUrl(pageNo);
+  const url = await getUrl(pageNo, R.altView && !!meta.hasAlt);
   if (slot.pageNo !== pageNo) return; // 追い越しロード対策
   slot.img.src = url;
 
@@ -734,6 +739,7 @@ function bindUi() {
   el.bookmarkBtn.onclick = toggleBookmark;
   el.panelBtn.onclick = () => (el.panel.hidden ? openPanel(R.panelTab) : closePanel());
   el.menuBtn.onclick = openReaderMenu;
+  $('#altBtn').onclick = onAltBtn;
   el.searchBtn.onclick = () => (el.searchBar.hidden ? showSearchBar() : hideSearchBar());
   $('#rdSearchClose').onclick = hideSearchBar;
 
@@ -789,6 +795,7 @@ function updateHud() {
   el.bookmarkBtn.classList.toggle('active', R.book.bookmarks.includes(R.pageNo));
   updateDrawHud();
   updateSheetHud();
+  updateAltBtn();
 }
 
 function updateDrawHud() {
@@ -1094,7 +1101,7 @@ async function doReorder(op) {
     R.pageMeta.clear();
     for (const p of pages) {
       if (p.pageNo >= 1 && p.pageNo <= R.total) {
-        R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text });
+        R.pageMeta.set(p.pageNo, { w: p.w, h: p.h, thumb: p.thumb, hasText: !!p.text, hasAlt: !!p.hasAlt });
       }
     }
     for (const u of R.thumbUrls.values()) URL.revokeObjectURL(u);
@@ -1405,6 +1412,11 @@ async function openReaderMenu() {
       <button class="menu-item" id="mOcr" ${isOcrQueued(R.book.id) ? 'disabled' : ''}>
         <span>${ocrJob.running ? '文字認識（OCR）を予約' : '文字認識（OCR）を実行'}</span><small>${ocrLabel}${isOcrQueued(R.book.id) ? '・予約ずみ' : ''}</small>
       </button>
+      <button class="menu-item" id="mAlt">
+        <span>記入版を付ける（このページから）</span>
+        <small>白紙のページはそのまま残して、書きこんだ版（写真・PDF）を付属させます</small>
+      </button>
+      ${R.pageMeta.get(R.pageNo)?.hasAlt ? `<button class="menu-item" id="mAltDel"><span>このページの記入版をはずす</span><small>白紙のページは残ります</small></button>` : ''}
       <button class="menu-item" id="mGoodnotes">
         <span>Goodnotesなどに送る</span>
         <small>書きこみ込みのPDFにして、共有メニューから送ります</small>
@@ -1432,6 +1444,20 @@ async function openReaderMenu() {
       runOcrFromReader();
     }
   };
+  box.querySelector('#mAlt').onclick = () => { closeModal(); pickAlt(); };
+  const altDel = box.querySelector('#mAltDel');
+  if (altDel) altDel.onclick = async () => {
+    closeModal();
+    const ok = await confirmDlg('このページの記入版をはずす？<br><small>白紙のページと書きこみは残ります</small>', { ok: 'はずす', danger: true });
+    if (!ok) return;
+    const n = R.pageNo;
+    await removeAlt(R.book, n);
+    R.pageMeta.get(n).hasAlt = false;
+    dropAltUrl(n);
+    await refreshImages();
+    updateAltBtn();
+    toast('記入版をはずしました');
+  };
   box.querySelector('#mGoodnotes').onclick = () => { closeModal(); openSendDialog(); };
   box.querySelector('#mRotate').onclick = async () => {
     closeModal();
@@ -1458,6 +1484,7 @@ async function openReaderMenu() {
         <li><b>暗記マーカー</b>（緑）で答えを塗る → <b>赤シート</b>ボタンで隠す → タップでめくれる</li>
         <li><b>検索</b>：虫めがねボタン。スキャンした本は先に「文字認識」を実行してね</li>
         <li><b>バーを隠す</b>：画面の真ん中をタップ／書きこみツールの［⛶］で、教科書だけの画面に（右下の小さなボタンで戻る）</li>
+        <li><b>記入版</b>：⋯メニュー →「記入版を付ける」。上の［記入］ボタンで白紙と切り替え。記入版の上でミス登録しても、白紙の同じ場所が登録されます</li>
         <li><b>Goodnotesに送る</b>：⋯メニュー →「Goodnotesなどに送る」</li>
       </ul>
       <div class="modal-btns"><button class="btn prime" data-x>OK</button></div>`)
@@ -1775,4 +1802,90 @@ function openNoteCard(n) {
   grip.addEventListener('pointerup', rend);
   grip.addEventListener('pointercancel', rend);
   card.addEventListener('pointerdown', ev => ev.stopPropagation());
+}
+
+
+// ============================================================ 記入版（白紙のページに付属する、書きこみずみの版）
+// 上の［記入］ボタンで、白紙 ⇄ 記入版 を切り替える。ミス登録の座標は白紙と共通なので、
+// 記入版の上で囲んでも、登録されるのは白紙の同じ場所（復習では白紙で解き直せる）。
+function updateAltBtn() {
+  const b = $('#altBtn');
+  if (!b || !R.book) return;
+  const any = [...R.pageMeta.values()].some(m => m.hasAlt);
+  const here = !!R.pageMeta.get(R.pageNo)?.hasAlt;
+  b.classList.toggle('active', R.altView);
+  b.classList.toggle('empty', !any);
+  b.querySelector('span').textContent = R.altView ? '記入' : '白紙';
+  b.setAttribute('aria-label', any ? (R.altView ? '記入版を見ている（押すと白紙）' : '白紙を見ている（押すと記入版）') : '記入版を付ける');
+  const pill = $('#altPill');
+  if (pill) {
+    pill.hidden = !R.altView;
+    pill.textContent = here ? '記入版を表示中' : 'このページは記入版なし（白紙）';
+  }
+}
+
+function dropAltUrl(pageNo) {
+  const u = R.urls.get(-pageNo);
+  if (u) { URL.revokeObjectURL(u); R.urls.delete(-pageNo); }
+}
+
+// 表示中の3枚の画像だけ差し替える（書きこみや付箋はそのまま）
+async function refreshImages() {
+  for (const slot of R.slots) {
+    if (slot.pageNo < 1 || slot.pageNo > R.total) continue;
+    const n = slot.pageNo;
+    const url = await getUrl(n, R.altView && !!R.pageMeta.get(n)?.hasAlt);
+    if (slot.pageNo === n) slot.img.src = url;
+  }
+}
+
+async function onAltBtn() {
+  const any = [...R.pageMeta.values()].some(m => m.hasAlt);
+  if (!any) { pickAlt(); return; }
+  R.altView = !R.altView;
+  updateAltBtn();
+  await refreshImages();
+  toast(R.altView ? '記入版を表示' : '白紙を表示');
+}
+
+function pickAlt() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*,application/pdf,.pdf';
+  input.onchange = () => { if (input.files[0]) runAttach(input.files[0]); };
+  input.click();
+}
+
+async function runAttach(file) {
+  const start = R.pageNo;
+  let cancelled = false;
+  const box = openModal(`
+    <h3 class="modal-title">記入版を付けています…</h3>
+    <p class="imp-status" id="alStatus">${start}ページ目から付けます</p>
+    <progress id="alProg" class="wide-prog" max="1" value="0"></progress>
+    <div class="modal-btns"><button class="btn ghost" id="alCancel">中止</button></div>`, { sticky: true });
+  box.querySelector('#alCancel').onclick = () => { cancelled = true; };
+  try {
+    const res = await attachAlt(R.book, start, file, {
+      onProgress: (d, t) => {
+        const p = box.querySelector('#alProg'); const st = box.querySelector('#alStatus');
+        if (p) { p.max = t; p.value = d; }
+        if (st) st.textContent = `${d} / ${t} ページ`;
+      },
+      isCancelled: () => cancelled,
+    });
+    closeModal();
+    // 付けたページを記録に反映して、記入版を表示する
+    const pages = await Pages.byBook(R.book.id);
+    for (const p of pages) { const m = R.pageMeta.get(p.pageNo); if (m) m.hasAlt = !!p.hasAlt; }
+    for (const n of [...R.urls.keys()].filter(k => k < 0)) { URL.revokeObjectURL(R.urls.get(n)); R.urls.delete(n); }
+    if (res.attached) { R.altView = true; }
+    updateAltBtn();
+    await refreshImages();
+    toast(res.attached ? `${res.attached}ページに記入版を付けました` : '付けられるページがありませんでした');
+  } catch (err) {
+    console.error(err);
+    closeModal();
+    toast('記入版を読み込めませんでした');
+  }
 }

@@ -33,6 +33,7 @@ const R = {
   open: false,
   reorder: null, // 並べ替えモード: { picked: pageNo|null }
   pencil: 'pen',          // 道具を開いていないときの Apple Pencil（'pen' | 'eraser'）
+  missBars: false,        // ミス登録中に、指のタップで帯を出しているか
   missPending: null,      // 「くわしい問題文」を囲んでいる途中の登録内容
   missMode: false,        // ✗ミス登録モード（ドラッグで範囲を囲む）
   missByPage: new Map(),  // pageNo -> [note]（この本のミス登録）
@@ -143,6 +144,7 @@ export function closeReader() {
   // 見た目は押した瞬間に本棚へ切り替える（保存・後始末は裏で続ける）
   closeCalc();
   R.missMode = false;
+  R.missBars = false;
   applyTopBar();
   el.missBtn?.classList.remove('active');
   document.body.classList.remove('reading');
@@ -453,9 +455,10 @@ function bindGestures() {
     }
     if (pointers.size === 1) {
       // ✗ミス登録モード: ドラッグで範囲を囲む
-      if (R.missMode) {
+      if (R.missMode && e.pointerType !== 'touch') { // 範囲はペン（かマウス）だけ。指は帯の出し入れ
         const mpt = toPageNorm(e);
         if (mpt) {
+          if (R.missBars) { R.missBars = false; applyTopBar(); }
           gesture = { type: 'missrect', start: mpt, cur: mpt };
           updateMissSel(gesture);
           return;
@@ -693,7 +696,10 @@ function bindGestures() {
     }
     lastTap = { t: now, x: sx, y: sy };
     clearTimeout(tapTimer);
-    tapTimer = setTimeout(() => { lastTap = null; showUi(!R.uiVisible); }, 300);
+    tapTimer = setTimeout(() => {
+      lastTap = null;
+      if (R.missMode) { R.missBars = !R.missBars; applyTopBar(); } else showUi(!R.uiVisible);
+    }, 300);
   }
 
   // Mac: トラックパッドのピンチ (ctrl+wheel) でズーム、ホイールでパン
@@ -790,14 +796,16 @@ function bindUi() {
 }
 
 // 上のバーは、バーを隠しているときと、ミス登録のときは出さない（ページの上のほうを囲めなくなるため）
+// ミス登録中は上下の帯とも隠して全画面にする（指でタップすると一時的に出る）
 function applyTopBar() {
-  el.head.classList.toggle('hidden-bar', !R.uiVisible || R.missMode);
+  const hide = !R.uiVisible || (R.missMode && !R.missBars);
+  el.head.classList.toggle('hidden-bar', hide);
+  el.foot.classList.toggle('hidden-bar', hide);
 }
 
 function showUi(show) {
   R.uiVisible = show;
   applyTopBar();
-  el.foot.classList.toggle('hidden-bar', !show);
   // バーを隠している間は、戻す用の小さなボタンだけ出す
   document.body.classList.toggle('focus-mode', !show);
   $('#focusDock').hidden = show;
@@ -932,13 +940,14 @@ function setTool(tool) {
 function setMissMode(on) {
   R.missMode = on;
   R.missPending = null;
+  R.missBars = false;
   el.missBtn?.classList.toggle('active', on);
   if (on) {
     if (drawState.sheetMode) setSheet(false);
     setPenDrawer(false);
     R.missMode = true; // setTool が解除するので立て直す
     el.missBtn?.classList.add('active');
-    toast('まちがえた問題を四角く囲んでね');
+    toast('Apple Pencilで問題を四角く囲んでね（指でタップすると帯が出ます）');
   }
   applyTopBar();
 }

@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube ショート削除",
+  "version": "1.0.0",
+  "description": "YouTube のショート動画の棚・メニュー・タブを非表示にし、ショートのページはホームに戻します。",
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*", "https://m.youtube.com/*"],
+      "css": ["hide-shorts.css"],
+      "js": ["redirect.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

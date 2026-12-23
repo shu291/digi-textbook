@@ -1,0 +1,32 @@
+/* YouTube の画面構造が変わって再びショートが出たら、ここに指定を足す */
+
+/* ホーム・検索・チャンネルのショートの棚 */
+ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+ytd-rich-shelf-renderer[is-shorts],
+ytd-reel-shelf-renderer,
+grid-shelf-view-model:has(a[href^="/shorts/"]),
+ytm-reel-shelf-renderer,
+ytm-rich-section-renderer:has(a[href^="/shorts/"]),
+
+/* 一覧に混ざるショート動画 */
+ytd-rich-item-renderer:has(a[href^="/shorts/"]),
+ytd-video-renderer:has(a[href^="/shorts/"]),
+ytd-grid-video-renderer:has(a[href^="/shorts/"]),
+ytd-compact-video-renderer:has(a[href^="/shorts/"]),
+yt-lockup-view-model:has(a[href^="/shorts/"]),
+ytm-video-with-context-renderer:has(a[href^="/shorts/"]),
+ytm-shorts-lockup-view-model,
+ytm-shorts-lockup-view-model-v2,
+
+/* 左のメニュー(日本語表示と英語表示) */
+ytd-guide-entry-renderer:has(a[title="ショート"]),
+ytd-guide-entry-renderer:has(a[title="Shorts"]),
+ytd-mini-guide-entry-renderer[aria-label="ショート"],
+ytd-mini-guide-entry-renderer[aria-label="Shorts"],
+ytm-pivot-bar-item-renderer:has(.pivot-shorts),
+
+/* チャンネルページの「ショート」タブ */
+yt-tab-shape[tab-title="ショート"],
+yt-tab-shape[tab-title="Shorts"] {
+  display: none !important;
+}
